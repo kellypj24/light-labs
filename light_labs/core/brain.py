@@ -100,6 +100,17 @@ def choice_probs(top_logprobs, choices):
     return {c: m / total for c, m in mass.items()}
 
 
+def _failure(proc):
+    """Why `claude -p` exited non-zero. With `--output-format json` the reason (an expired
+    login, a usage limit) is the `result` on stdout and stderr is empty."""
+    if proc.stderr.strip():
+        return proc.stderr.strip()
+    try:
+        return str(json.loads(proc.stdout, strict=False).get("result") or "").strip()
+    except (ValueError, AttributeError):
+        return proc.stdout.strip() or f"exit {proc.returncode}"
+
+
 class ClaudeCLI:
     """Cloud model through `claude -p`: one turn, no tools, run from an empty directory.
 
@@ -155,7 +166,7 @@ class ClaudeCLI:
                 check=False,
             )
         if proc.returncode != 0:
-            raise RuntimeError(f"claude -p failed: {proc.stderr.strip()[:300]}")
+            raise RuntimeError(f"claude -p failed: {_failure(proc)[:300]}")
         data = json.loads(proc.stdout, strict=False)
         usage = data.get("usage") or {}
         self.last = {

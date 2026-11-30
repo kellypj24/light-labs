@@ -70,6 +70,22 @@ class BrainForTest(unittest.TestCase):
         with mock.patch("subprocess.run", return_value=failed), self.assertRaises(RuntimeError):
             brain.ClaudeCLI("sonnet", source="evals/x").think("s", "u")
 
+    def test_claude_cli_failure_names_the_reason_on_stdout(self):
+        expired = json.dumps({"is_error": True, "result": "Failed to authenticate: expired"})
+        cases = {
+            "Failed to authenticate: expired": mock.Mock(returncode=1, stdout=expired, stderr=""),
+            "not logged in": mock.Mock(returncode=1, stdout=expired, stderr="not logged in\n"),
+            "boom": mock.Mock(returncode=1, stdout="boom", stderr=""),
+            "exit 2": mock.Mock(returncode=2, stdout="", stderr=""),
+        }
+        for reason, failed in cases.items():
+            with (
+                self.subTest(reason=reason),
+                mock.patch("subprocess.run", return_value=failed),
+                self.assertRaisesRegex(RuntimeError, f"claude -p failed: {reason}$"),
+            ):
+                brain.ClaudeCLI("sonnet", source="evals/x").think("s", "u")
+
 
 class RunOneTest(unittest.TestCase):
     def test_reply_draft_with_mock(self):
