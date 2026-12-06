@@ -448,13 +448,53 @@ class LandTest(RepoCase):
             self.land_from(self.path, lost="before")
         self.assertIn("feature/x", sh(self.path, "git", "ls-remote", "--heads", "origin"))
 
-    def test_a_branch_open_in_another_worktree_is_kept(self):
+    def test_a_clean_worktree_of_the_landed_branch_goes_with_it(self):
         self.branch("feature/x", push=True)
         wt = self.path.parent / "wt"
         sh(self.path, "git", "worktree", "add", "-q", str(wt), "feature/x")
         _, out = self.land_from(self.path)  # landed from main's checkout
+        self.assertIn("deleted feature/x and its worktree", out)
+        self.assertFalse(wt.exists())
+        self.assertEqual(sh(self.path, "git", "branch", "--list", "feature/x"), "")
+
+    def test_a_worktree_with_uncommitted_changes_is_kept(self):
+        self.branch("feature/x", push=True)
+        wt = self.path.parent / "wt"
+        sh(self.path, "git", "worktree", "add", "-q", str(wt), "feature/x")
+        (wt / "unsaved").write_text("x")
+        _, out = self.land_from(self.path)
         self.assertIn("kept feature/x (checked out in", out)
         self.assertEqual(sh(wt, "git", "branch", "--show-current"), "feature/x")
+
+
+class StartTest(RepoCase):
+    def test_a_worktree_on_a_new_branch_from_the_fetched_main(self):
+        other = self.path.parent / "other"
+        sh(self.path.parent, "git", "clone", "-q", str(self.remote), str(other))
+        for key, value in (("user.email", "t@example.com"), ("user.name", "t")):
+            sh(other, "git", "config", key, value)
+        (other / "later").write_text("x")
+        sh(other, "git", "add", "later")
+        sh(other, "git", "commit", "-q", "-m", "later")
+        sh(other, "git", "push", "-q", "origin", "main")
+        out = io.StringIO()
+        path = gitops.start(self.repo, "thing", out=out)
+        self.assertEqual(path, self.path.resolve().with_name("work-thing"))
+        self.assertEqual(sh(path, "git", "branch", "--show-current"), "feature/thing")
+        self.assertTrue((path / "later").exists())  # origin/main as fetched, not local main
+        self.assertIn("branch: feature/thing from origin/main (", out.getvalue())
+        again = gitops.start(gitops.Repo(path), "fix-1", kind="fix", out=io.StringIO())
+        self.assertEqual(
+            again, self.path.resolve().with_name("work-fix-1")
+        )  # beside the main checkout
+
+    def test_refuses_a_taken_name_and_a_name_git_could_misread(self):
+        gitops.start(self.repo, "thing", out=io.StringIO())
+        with self.assertRaisesRegex(gitops.GitError, "exists"):
+            gitops.start(self.repo, "thing", out=io.StringIO())
+        for bad in ("-b", "a b", "../x", "A"):
+            with self.assertRaisesRegex(gitops.GitError, "lowercase"):
+                gitops.start(self.repo, bad, out=io.StringIO())
 
 
 class StatusTest(RepoCase):
