@@ -112,6 +112,20 @@ _Updated 2026-11-25._
 
 ## Next
 
+0. Refocus (PJ, 2026-12-06): the lab's purpose is getting local models to take work off
+   Claude; Workouts and Radar are tools that grew inside it. One public repo stays.
+   `~/batcomputer` is the place PJ reads everything; robots text a short line and a link.
+   In order:
+   1. Scoreboard: `lab evals scoreboard` (weapons, autonomy, calibration, Claude's
+      share, recent fights) as Markdown, shown as the Bat Computer's Lab section. Built.
+      Nothing measures the share of robot tasks answered locally yet; no mart has it.
+   2. Outbox: a tool drops `{text, link}` and Rush sends it on its tick, replacing
+      Rush's imports of Training and Radar for their notices.
+   3. Move Training and Radar under `light_labs/tools/`, renaming Training to
+      `workouts` (it is not model training). A test fails when `core`, `evals`,
+      `orchestration` or `agents` import a tool. `cli.py` splits by area. Last, after
+      the open branches land.
+   The terminal dashboard stays where it is until the scoreboard has been in use.
 1. Roll keep-plan step 4: every `Roll/*` label shadow-labelled (200 each). Keep-vs-discard
    agreement: Social 190/200, Forums 136/200 (63 local keeps the teacher discards: group
    lists), Bulk 180/200; one lost keep (Forums). Step 4b started: `sanitize.py` (personal
