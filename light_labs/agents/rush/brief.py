@@ -192,6 +192,10 @@ def robots(now):
 
 
 def board():
+    from light_labs.agents import rush
+
+    if not rush.BOARD:
+        return []
     return [
         {
             "title": t["title"],

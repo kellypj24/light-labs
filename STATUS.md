@@ -27,6 +27,9 @@ _Updated 2026-11-25._
   tailnet remote page. Escalations drafted by Auto, approved by PJ. muse's LOOP thread
   (`task_fb2e059c5a8bd362`) muted 2026-11-09: 73 of ~88 drafts since 11-03, all rejected.
   The daily ask digest lists held asks only, not ones Auto noted.
+  Board duty off since 2026-12-06 (`RUSH_BOARD=0` in `.env`): PJ takes no escalations
+  from Agent Net until that lab documents its work; Ketan reaches him directly. The 25
+  drafts then pending were rejected as superseded. Back on: `RUSH_BOARD=1`.
 - Roll (DLN-102) live: Dependabot chores across PJ's repos (`lab roll chores`), mail
   cleanup, and the `mail-keep` weapon on `qwen2.5:14b`. Her chores answers now come from
   `qwen2.5:14b` too (`ROLL_CHORES_BRAIN` in `.env`). Claude's review climbs a ladder,
@@ -160,6 +163,8 @@ _Updated 2026-11-25._
 
 ## Open decisions
 
+- Agent Net with Rush's board duty off: nothing at all, or one weekly text (tasks opened
+  and closed, who posted, anything naming PJ; counts and titles, no model, no drafts)?
 - `lab dash`: Rush's launchd job reads as failed whenever his last tick exited non-zero
   (one network timeout does it). Keep that on the top line, or only after two failed
   ticks in a row?

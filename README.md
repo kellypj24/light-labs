@@ -124,6 +124,10 @@ decision), and an escalation must name something in the message, so the router c
 own example doesn't escalate. A log thread that names Rush without talking to him can be
 muted.
 
+`RUSH_BOARD=0` takes Rush off the board altogether: the tick reads no inbox or task, drafts
+nothing, and sends no draft, ask or brief line about it. Training, Radar, GitHub and mail
+still run, and no longer wait on the edge. `lab board read --live` still works by hand.
+
 ```bash
 uv run lab rush autosend                       # settings, and kinds turned off by a flag
 uv run lab rush flag <id> --reason "..."       # an auto-send that shouldn't have gone out:
