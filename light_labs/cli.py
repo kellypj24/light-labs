@@ -325,13 +325,16 @@ def rush_tick(args, store, rush):
             store.journal(f"could not schedule the next wake: {detail}")
     _training(store, rush)  # before the board: an unreachable edge must not hold the plan
     _radar(store, rush)
-    client = Client()
-    if not phone.wait_for_edge(lambda: client.inbox(rush.ACTOR)):
+    client = Client() if rush.BOARD else None
+    if client and not phone.wait_for_edge(lambda: client.inbox(rush.ACTOR)):
         store.journal("edge unreachable after waiting; tick skipped")
         sys.exit("edge unreachable")
     ok = False
     try:
-        if workhours.working() and not rush.WORK_BRAIN:
+        if not rush.BOARD:
+            store.save(store.load())  # the dashboard reads the tick's time from the state
+            store.journal("tick: board off (RUSH_BOARD=0)")
+        elif workhours.working() and not rush.WORK_BRAIN:
             store.journal("work hours, no work brain: board skipped")
         else:
             _tick(args, store, rush, client)
@@ -431,11 +434,12 @@ def _text_pj(store, rush, ok):
         return
     try:
         to, send, send_item = _phone(store, rush)
-        phone.notify_pending(
-            store, to, rush.REMOTE_URL, send, rush.QUIET_HOURS, send_item=send_item
-        )
-        phone.ping(store, to, rush.PING_UNTIL, ok, send, rush.QUIET_HOURS)
-        phone.ask_digest(store, to, rush.REMOTE_URL, send, rush.QUIET_HOURS)
+        if rush.BOARD:
+            phone.notify_pending(
+                store, to, rush.REMOTE_URL, send, rush.QUIET_HOURS, send_item=send_item
+            )
+            phone.ping(store, to, rush.PING_UNTIL, ok, send, rush.QUIET_HOURS)
+            phone.ask_digest(store, to, rush.REMOTE_URL, send, rush.QUIET_HOURS)
     except (OSError, subprocess.CalledProcessError) as e:
         store.journal(f"could not text PJ: {getattr(e, 'stderr', '') or e}")
         return

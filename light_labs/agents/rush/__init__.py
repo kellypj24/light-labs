@@ -20,6 +20,10 @@ TEMPERATURE = float(os.environ.get("RUSH_TEMPERATURE", ENTRY.get("temperature", 
 # Drafts sent without approval (see autosend.py); RUSH_AUTO_SEND=0 turns it off.
 AUTO_SEND = ENTRY.get("auto_send", {})
 
+# RUSH_BOARD=0: Rush leaves Agent Net alone. No inbox or board read, no drafts, no asks
+# and no texts about them; the rest of the tick (training, Radar, GitHub, mail) still runs.
+BOARD = os.environ.get("RUSH_BOARD", "1") != "0"
+
 # Board tasks Rush watches for new comments.
 WATCH_TASKS = [t for t in os.environ.get("RUSH_WATCH_TASKS", "").split(",") if t]
 

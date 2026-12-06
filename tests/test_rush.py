@@ -613,3 +613,51 @@ class AskDigestTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BoardOffTest(unittest.TestCase):
+    """RUSH_BOARD=0: the tick never touches the edge and texts nothing about the board."""
+
+    def test_tick_skips_the_board_and_still_runs_github_and_mail(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from light_labs import cli
+        from light_labs.agents.rush import phone
+        from light_labs.core.store import Store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp))
+            store.enqueue("comment", {"task_id": "t"}, "draft", "muse: status")
+            rush = SimpleNamespace(
+                BOARD=False, WAKE_MINUTES=0, TELEGRAM_CHAT="", NOTIFY_TO="+1", REMOTE_URL="",
+                QUIET_HOURS="", PING_UNTIL="2999-01-01T00:00", GITHUB=False,
+                MAIL_ACCOUNTS=["a@example.com"],
+            )  # fmt: skip
+            sent = []
+            with (
+                mock.patch.object(cli, "Client", side_effect=AssertionError("edge touched")),
+                mock.patch.object(cli, "_tick", side_effect=AssertionError("board read")),
+                mock.patch.object(phone, "imessage", lambda to, text: sent.append(text)),
+                mock.patch.object(cli, "_mail") as mail,
+            ):
+                cli.rush_tick(SimpleNamespace(backfill=False), store, rush)
+            self.assertEqual(sent, [])
+            mail.assert_called_once()
+            self.assertIn("updated_at", store.load())
+            self.assertIn("tick: board off", (Path(tmp) / "journal.md").read_text())
+
+    def test_brief_has_no_board_section(self):
+        from unittest import mock
+
+        from light_labs.agents import rush
+        from light_labs.agents.rush import brief
+        from light_labs.core import mcp_server
+
+        with (
+            mock.patch.object(rush, "BOARD", False),
+            mock.patch.object(mcp_server, "board_tasks", side_effect=AssertionError),
+        ):
+            self.assertEqual(brief.board(), [])
