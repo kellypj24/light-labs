@@ -28,10 +28,13 @@ IN, OUT = "2026-12-02T10:00:00.000Z", "2026-11-20T10:00:00.000Z"
 TASKS = [
     task("New thing", IN, created=IN, description="what it is"),
     task("Old thing", OUT, comments=[{"author": "muse", "at": OUT, "text": "PJ should see"}]),
+    task("The epic", IN, id="e1", kind="epic", description="a line of work"),
     task(
         "Busy thing",
         IN,
         completedAt=IN,
+        parentTaskId="e1",
+        description="a busy thing",
         comments=[
             {"author": "muse", "at": IN, "text": "status: secret routine detail"},
             {"author": "muse", "at": IN, "text": "Rush, can PJ look at this?"},
@@ -57,12 +60,15 @@ class WeeklyTest(unittest.TestCase):
             self.assertTrue(weekly.fresh(out, SAT))
             self.assertFalse(weekly.fresh(out, datetime(2026, 12, 11, 21, 0, tzinfo=UTC)))
         self.assertIn("New thing [task, doing, by devin]: what it is", brain.seen)
+        self.assertIn("- Busy thing: (part of: The epic) a busy thing", brain.seen)
+        self.assertIn("- The epic [doing]: a line of work", brain.seen)
+        self.assertIn("<reader>\nPJ is a data engineer", brain.seen)
         self.assertIn("muse on Busy thing: Rush, can PJ look at this?", brain.seen)
         self.assertIn("ketan on Busy thing: approved", brain.seen)
         for absent in ("Old thing", "secret routine detail", "PJ will follow up"):
             self.assertNotIn(absent, brain.seen)
         self.assertIn("# Agent Net: week to Fri Dec 4", text)
-        self.assertIn("2 tasks touched, 1 opened, 1 finished, 4 comments (muse 2,", text)
+        self.assertIn("3 tasks touched, 1 opened, 1 finished, 4 comments (muse 2,", text)
 
     def test_a_failed_summary_writes_counts_and_is_tried_again(self):
         with tempfile.TemporaryDirectory() as tmp:
