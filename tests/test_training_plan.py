@@ -145,6 +145,7 @@ class NumbersTest(unittest.TestCase):
         self.assertEqual([w["workout"] for w in h["pool"]], ["Mix 1B", "Mix 2A", "Mix 1A"])
         self.assertEqual(h["pool"][0]["lifts"], ["Pull Up", "Skullcrusher (Dumbbell)"])
         self.assertEqual(h["pool"][0]["patterns"], ["arms", "vertical_pull"])
+        self.assertEqual(h["pool"][0]["scheme"]["Pull Up"], {"sets": 4, "reps": None})
         self.assertEqual(h["pool"][2]["lifts"], ["Bench Press (Dumbbell)", "Curl", "Dip"])
         self.assertEqual([w["workout"] for w in h["recent"]], ["Mix 1A", "Mix 2A"])
         many = [
@@ -179,6 +180,97 @@ class NumbersTest(unittest.TestCase):
                 "2026-11-21: its lifts are not one template from the pool (Mix 1B, Mix 2A)",
             ],
         )
+
+    def strong_week(self, sets=4, kind="lift+bag", **extra):
+        """A week whose Monday is Mix 1B with a bag session after it."""
+        shape = {"lifts": 2, "sets": 4, "pool": [
+            {"workout": "Mix 1B", "lifts": ["Pull Up", "Skullcrusher (Dumbbell)"],
+             "scheme": {"Pull Up": {"sets": 4, "reps": 4},
+                        "Skullcrusher (Dumbbell)": {"sets": 4, "reps": 10}}},
+        ]}  # fmt: skip
+        week = good_plan()
+        for i in (2, 4, 5):
+            week["days"][i]["items"] = [{"text": "45 min easy"}]
+        week["days"][0] = {
+            "date": MON.isoformat(), "rest": False, "slot": ["05:30", "06:30"], "type": kind,
+            "items": [
+                {"exercise": "Pull Up", "sets": 4, "reps": 5},
+                {"exercise": "Skullcrusher (Dumbbell)", "sets": sets, "reps": 10, **extra},
+                {"text": "Bag 2x3 min / 1 min rest",
+                 "rounds": [{"focus": "Jab-cross", "guide": ["jab-cross"]},
+                            {"focus": "Slips", "guide": ["slip"]}]},
+            ],
+        }  # fmt: skip
+        table = [{"exercise": "Pull Up", "reps": 5, "load_lb": None}]
+        return week, shape, table
+
+    def test_a_lift_day_keeps_its_strong_templates_sets_and_reps(self):
+        week, shape, table = self.strong_week()
+        self.assertEqual(plan.check(week, ctx(), table, shape=shape), [])
+        week, shape, table = self.strong_week(sets=3, changed="deload")
+        self.assertEqual(
+            plan.check(week, ctx(), table, shape=shape),
+            ["2026-11-16: Skullcrusher (Dumbbell) for 3 sets; Strong's template has 4"],
+        )
+        # an open injury is the one reason, and it has to be given
+        self.assertEqual(plan.check(week, ctx(), table, shape=shape, injured=True), [])
+        week, shape, table = self.strong_week(sets=3)
+        self.assertIn(
+            "fewer needs the injury", plan.check(week, ctx(), table, shape=shape, injured=True)[0]
+        )
+        week, shape, table = self.strong_week()
+        week["days"][0]["items"][1]["reps"] = 8
+        self.assertEqual(
+            plan.check(week, ctx(), table, shape=shape),
+            ["2026-11-16: Skullcrusher (Dumbbell) for 8 reps; Strong's template has 10"],
+        )
+
+    def test_bag_rounds_and_rides_name_guide_entries(self):
+        week, shape, table = self.strong_week()
+        bag = week["days"][0]["items"][2]
+        bag["rounds"][0]["guide"] = ["haymaker"]
+        bag["rounds"][1]["guide"] = []
+        week["days"][2]["type"] = "bike"
+        week["days"][4]["type"] = "bag"
+        self.assertEqual(
+            plan.check(week, ctx(), table, shape=shape),
+            [
+                "2026-11-16: bag round 2 names no guide entry",
+                "2026-11-16: not guide entries: haymaker",
+                "2026-11-18: the ride names no guide entry",
+                '2026-11-20: a bag session needs one item with "rounds"',
+            ],
+        )
+
+    def test_finish_stamps_what_strong_has_and_adds_the_bike_warm_up_in_season(self):
+        week, shape, _ = self.strong_week(sets=3, changed="shoulder injury")
+        goals = GOALS + "- Bike warm-up before lifting: 11-01 to 03-31\n"
+        done = plan.finish(week, shape, goals)
+        first, pull, skull = done["days"][0]["items"][:3]
+        self.assertTrue(first["warmup"])
+        self.assertEqual(first["guide"][0], "bike-warm-up")
+        self.assertEqual(pull["changed"], "progression")  # 4 → 5 reps, a bodyweight lift
+        self.assertEqual(plan.differs(pull), "Strong has 4 × 4 (progression)")
+        self.assertEqual(plan.differs(skull), "Strong has 4 × 10 (shoulder injury)")
+        self.assertNotIn("warmup", done["days"][1]["items"][0])  # the run
+        plan.finish(done, shape, goals)
+        self.assertEqual(sum(1 for i in done["days"][0]["items"] if i.get("warmup")), 1)
+        text = plan.render(done, MON, 2, False, "", [])
+        self.assertIn("- Bike warm-up 8 min", text)
+        self.assertIn("Bag 2x3 min / 1 min rest: R1 Jab-cross; R2 Slips", text)
+        self.assertIn("3x10 — Strong has 4 × 10 (shoulder injury)", text)
+        out_of_season, shape, _ = self.strong_week()
+        plan.finish(out_of_season, shape, GOALS)
+        self.assertNotIn("warmup", out_of_season["days"][0]["items"][0])
+
+    def test_warm_up_season_wraps_the_new_year(self):
+        goals = "- Bike warm-up before lifting: 11-01 to 03-31\n"
+        days = [date(2026, 10, 31), date(2026, 11, 1), date(2027, 1, 15), date(2027, 3, 31),
+                date(2027, 4, 1)]  # fmt: skip
+        self.assertEqual(
+            [plan.warmup_season(d, goals) for d in days], [False, True, True, True, False]
+        )
+        self.assertFalse(plan.warmup_season(date(2027, 1, 15), GOALS))
 
     def test_assumed_work_hours_leave_weekends(self):
         c = plan.with_assumed_work(ctx(), "08:00-17:00")
@@ -318,6 +410,7 @@ class RunTest(unittest.TestCase):
         text = out.read_text()
         self.assertIn("**Mon Nov 16**: no session logged.", text)
         self.assertIn("**Tue Nov 17**: done: running 31 min.", text)
+        self.assertIn("Not a deload week.", text)
         self.assertNotIn("Bench Press", text)
         stored = json.loads(out.with_suffix(".json").read_text())["days"]
         self.assertEqual(stored[0]["title"], "Strength")  # the plan's entry stays on record
@@ -336,6 +429,7 @@ class RunTest(unittest.TestCase):
         self.assertIn('"load_lb": 160', asked)
         text = out.read_text()
         self.assertIn("**Mon Nov 16**: no session logged (shoulder injury).", text)
+        self.assertNotIn("['shoulder injury']", text)
         self.assertIn("**Tue Nov 17**: done: running 31 min.", text)
 
     def test_still_failing_plans_are_written_with_their_failures(self):

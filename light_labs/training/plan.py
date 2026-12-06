@@ -28,6 +28,13 @@ one rest day in three (`replan_cap`): missed sessions are not made up. The days 
 it keep the earlier plan's entry with what was logged that day beside it (`logged`), and
 the page shows what was logged, not what was planned, with the noted reason beside a day
 that had no session.
+
+A lift day matches Strong: each lift has the sets and reps its template last logged, on
+a lift+bag or lift+bike day and in a deload too (a deload lowers the load and trims the
+bag or bike part). Only an open injury may take sets off, with the reason on the lift.
+Code stamps what Strong has on each lift (`finish`) so the app can show a difference, and
+in the cold season named in goals.md puts the bike warm-up first on every lift day. Bag
+rounds and bike items name entries of `training.guide`, which the app links to.
 """
 
 import json
@@ -38,6 +45,7 @@ from pathlib import Path
 
 from light_labs import config
 from light_labs.training import context as week_context
+from light_labs.training import guide
 from light_labs.training import notes as week_notes
 
 SOURCE = "training/plan"
@@ -59,6 +67,16 @@ POOL_MIN = 4
 # treated as busy. TRAINING_ASSUME_WORK= (empty) turns it off.
 ASSUME_WORK = os.environ.get("TRAINING_ASSUME_WORK", "08:00-17:00")
 _WEEK1 = re.compile(r"Week 1 starts \w+ (\d{4}-\d{2}-\d{2})")
+# goals.md: "- Bike warm-up before lifting: 11-01 to 03-31". No line, no warm-up.
+_WARMUP_SEASON = re.compile(r"Bike warm-up before lifting: (\d\d)-(\d\d) to (\d\d)-(\d\d)")
+WARMUP_MIN = 8
+WARMUP = {
+    "text": f"Bike warm-up {WARMUP_MIN} min, RPE 2–3, 80–90 rpm: "
+    "3 min level 3, 3 min level 5, 2 min level 7",
+    "guide": ["bike-warm-up", "rpe", "cadence", "resistance"],
+    "warmup": True,
+}
+MAX_ROUNDS = 12
 
 
 def home(var=None):
@@ -82,6 +100,17 @@ def deload(number, acute_chronic):
     if acute_chronic is not None and acute_chronic > DELOAD_RATIO:
         return True, f"acute:chronic load is {acute_chronic:.2f}, above {DELOAD_RATIO}"
     return False, ""
+
+
+def warmup_season(day, goals):
+    """Whether `day` is inside the bike warm-up season goals.md names (it may wrap the
+    new year)."""
+    m = _WARMUP_SEASON.search(goals)
+    if not m:
+        return False
+    a, b = (int(m[1]), int(m[2])), (int(m[3]), int(m[4]))
+    at = (day.month, day.day)
+    return a <= at <= b if a <= b else at >= a or at <= b
 
 
 def _round(x, step):
@@ -143,7 +172,8 @@ def habit(sessions):
     """The lift session PJ trains, from `read_sessions` rows (one per workout and
     exercise): {"lifts": median exercises per workout, "sets": median working sets per
     exercise, "pool": the half of the named workouts longest since done, oldest first,
-    each with the lifts and movement patterns it had last time, "recent": the last two
+    each with the lifts, their sets and reps ("scheme") and movement patterns it had
+    last time, "recent": the last two
     workouts done}. None without history.
 
     A lift day takes one template from the pool, so a template comes back only after
@@ -156,6 +186,8 @@ def habit(sessions):
             r["workout_id"], {"name": r["workout_name"], "date": r["workout_date"], "lifts": {}}
         )
         w["lifts"][r["exercise"]] = r["working_sets"]
+        if r.get("reps") is not None:
+            w.setdefault("reps", {})[r["exercise"]] = int(r["reps"])
         w.setdefault("patterns", set()).add(r.get("movement_pattern") or "other")
     if not workouts:
         return None
@@ -170,6 +202,10 @@ def habit(sessions):
             "workout": w["name"],
             "last_done": str(w["date"]),
             "lifts": sorted(w["lifts"]),
+            "scheme": {
+                e: {"sets": n, "reps": w.get("reps", {}).get(e)}
+                for e, n in sorted(w["lifts"].items())
+            },
             "patterns": sorted(w["patterns"]),
         }
 
@@ -266,11 +302,12 @@ def read_marts(db=None):
 
 def read_sessions(db=None):
     """One row per Strong workout and exercise of the last 26 weeks, with its working
-    (non-warmup) sets; `habit` reads them."""
+    (non-warmup) sets and the reps most of them had; `habit` reads them."""
     with _connect(db) as con:
         cur = con.execute(
             "SELECT workout_id, workout_date, workout_name, exercise, movement_pattern, "
-            "count(*) FILTER (WHERE NOT is_warmup) AS working_sets "
+            "count(*) FILTER (WHERE NOT is_warmup) AS working_sets, "
+            "mode(reps) FILTER (WHERE NOT is_warmup) AS reps "
             "FROM intermediate.int_training_sets "
             "WHERE workout_date >= current_date - INTERVAL 26 WEEK "
             "GROUP BY ALL HAVING working_sets > 0"
@@ -328,8 +365,12 @@ Return only JSON, no prose around it:
     {"date": "YYYY-MM-DD", "rest": false, "slot": ["HH:MM", "HH:MM"],
      "type": "lift | run | bike | bag | lift+bag | lift+bike | active recovery",
      "outdoor": false, "title": "Strength A (upper)",
-     "items": [{"exercise": "Bench Press (Barbell)", "sets": 4, "reps": 5, "load_lb": 165},
-               {"text": "Bag 6x3 min / 1 min rest: ..."}],
+     "items": [{"exercise": "Bench Press (Barbell)", "sets": 4, "reps": 5, "load_lb": 165,
+                "changed": null},
+               {"text": "Bag 4x3 min / 1 min rest, technical",
+                "rounds": [{"focus": "Jab-cross at 60% power", "guide": ["jab-cross"]}]},
+               {"text": "Ride 30 min easy, RPE 3-4, level 5-8, 80-90 rpm",
+                "guide": ["zone-2", "cadence", "resistance"]}],
      "why": "one line: purpose, or what changed from last week"}
   ],
   "summary": {"total_minutes": 0, "split": "...", "progressed": "...", "cue": "..."}
@@ -342,10 +383,14 @@ Rules:
 - "outdoor": true only for a run, and its slot inside that day's outdoor windows.
 - A lift in the progression table uses its load_lb and reps exactly.
   Lifts not in the table: name them as Strong does, load_lb null, cue RPE or RIR.
-- When a lift session shape is given, it overrides goals.md: no day has more lifts, and
-  no lift more sets, than it says (a lift+bag or lift+bike day included; a deload may
-  take fewer sets). Each lift day is one template from its pool: exactly that
-  template's lifts, titled with its name, and no template twice in a week. The pool is
+- When a lift session shape is given, it overrides goals.md. Each lift day is one
+  template from its pool: exactly that template's lifts, titled with its name, and no
+  template twice in a week. PJ logs the day from that template in Strong, so every lift
+  has the template's "scheme" sets exactly, and its reps when the lift is not in the
+  progression table. That holds on a lift+bag or lift+bike day and in a deload: make
+  room by trimming the bag or bike part, never the lifts. Only when the notes list an
+  injury not recovered from may a lift that loads that region take fewer sets, with the
+  reason in its "changed"; otherwise "changed" is null. The pool is
   not a sequence; choose and order templates for training effect and low injury risk:
   - Across the week's lift days cover a push, a pull and a lower-body pattern (squat,
     lunge, hinge, power) when the pool allows.
@@ -355,6 +400,15 @@ Rules:
     long session, and at most two such templates in a week.
   - With those met, prefer the template longest since done.
   Say in "why" what the choice was for.
+- Heavy bag: one item with "text" (rounds x minutes / rest, and the session's tone) and
+  "rounds", one entry per round: "focus" (what to work on that round, a short line) and
+  "guide" (one or more keys from the guide entries listed, the ones that round
+  practices). Do not write the rounds out in "text".
+- Bike: each ride item carries "guide" keys for the terms it uses.
+- "guide" keys come only from the guide entries listed.
+- When the first line says code adds a bike warm-up: write no general warm-up on a lift
+  day (ramp-up sets for the first lift may be a text item) and leave its minutes free at
+  the start of the slot. It is not one of the week's rides and not bike progress.
 - Rest days: "rest": true, "slot": null, "items": []. A day with no free windows is one.
 - Notes from PJ, when listed: a chore or ache is fatigue (keep the hard sessions away
   from it). An injury not recovered from: PJ can train, loads are already held; ease
@@ -381,6 +435,7 @@ def prompt(
     noted=(),
     shape=None,
     done=0,
+    warmup=False,
 ):
     replan = (
         f" Replanning from {from_date}: PJ has trained {done} days this week"
@@ -392,7 +447,12 @@ def prompt(
         [
             f"Week {number} ({start} to {start + timedelta(days=6)}). "
             + (f"DELOAD: {why}." if is_deload else "Not a deload.")
-            + replan,
+            + replan
+            + (
+                f" Code adds a {WARMUP_MIN} min bike warm-up as the first item of every lift day."
+                if warmup
+                else ""
+            ),
             "goals.md:\n" + goals,
             "Free windows and weather per day:\n" + json.dumps(ctx["days"], indent=1),
             *(
@@ -417,6 +477,11 @@ def prompt(
                 if shape
                 else []
             ),
+            "Guide entries (keys). Bag: "
+            + ", ".join(guide.keys("Bag"))
+            + ". Bike: "
+            + ", ".join(guide.keys("Bike") + ["rpe"])
+            + ".",
             "Recent weeks (from Strong and Health):\n" + json.dumps(weeks, default=str, indent=1),
             "Last plan:\n" + (previous or "(none)"),
         ]
@@ -435,7 +500,42 @@ def _inside(slot, windows):
     return any(_minutes(a) <= s0 and s1 <= _minutes(b) for a, b in windows)
 
 
-def check(plan, ctx, table, train=TRAINING_DAYS, shape=None):
+def _template(lifts, shape):
+    """The pool template whose lifts are exactly these items' exercises, or None."""
+    names = frozenset(i["exercise"] for i in lifts)
+    return next((t for t in (shape or {}).get("pool", []) if frozenset(t["lifts"]) == names), None)
+
+
+def _guide_fails(d):
+    """What is wrong with a day's bag rounds and guide keys."""
+    fails, kind, items = [], d.get("type") or "", d.get("items", [])
+    named = []
+    for item in items:
+        named += item.get("guide") or []
+        rounds = item.get("rounds")
+        if rounds is None:
+            continue
+        ok = isinstance(rounds, list) and 0 < len(rounds) <= MAX_ROUNDS
+        if not ok or not all(isinstance(r, dict) and r.get("focus") for r in rounds):
+            fails.append(
+                f'{d["date"]}: "rounds" must be 1 to {MAX_ROUNDS} rounds, each with a focus'
+            )
+            continue
+        for n, r in enumerate(rounds, 1):
+            if not r.get("guide"):
+                fails.append(f"{d['date']}: bag round {n} names no guide entry")
+            named += r.get("guide") or []
+    unknown = sorted({k for k in named if not guide.known(k)})
+    if unknown:
+        fails.append(f"{d['date']}: not guide entries: {', '.join(unknown)}")
+    if "bag" in kind and not any(i.get("rounds") for i in items):
+        fails.append(f'{d["date"]}: a bag session needs one item with "rounds"')
+    if "bike" in kind and not any(i.get("guide") for i in items if "exercise" not in i):
+        fails.append(f"{d['date']}: the ride names no guide entry")
+    return fails
+
+
+def check(plan, ctx, table, train=TRAINING_DAYS, shape=None, injured=False):
     """Failures, as sentences the model can act on. Empty means the plan passes."""
     fails = []
     days = {d["date"]: d for d in ctx["days"]}
@@ -466,6 +566,24 @@ def check(plan, ctx, table, train=TRAINING_DAYS, shape=None):
             fails.append(
                 f"{d['date']}: {len(lifts)} lifts; PJ's sessions have {shape['lifts']} at most"
             )
+        fails += _guide_fails(d)
+        scheme = (_template(lifts, shape) or {}).get("scheme", {})
+        for item in lifts:
+            want = scheme.get(item["exercise"])
+            if not want:
+                continue
+            fewer = injured and item.get("changed") and 0 < (item.get("sets") or 0) < want["sets"]
+            if item.get("sets") != want["sets"] and not fewer:
+                fails.append(
+                    f"{d['date']}: {item['exercise']} for {item.get('sets')} sets; Strong's "
+                    f"template has {want['sets']}"
+                    + (' (fewer needs the injury as "changed")' if injured else "")
+                )
+            if want["reps"] and item["exercise"] not in loads and item.get("reps") != want["reps"]:
+                fails.append(
+                    f"{d['date']}: {item['exercise']} for {item.get('reps')} reps; Strong's "
+                    f"template has {want['reps']}"
+                )
         if pool and lifts:
             name = pool.get(frozenset(i["exercise"] for i in lifts))
             if name is None:
@@ -496,14 +614,53 @@ def check(plan, ctx, table, train=TRAINING_DAYS, shape=None):
     return fails
 
 
+def finish(plan, shape, goals):
+    """What code adds to a checked plan: on each lift, what Strong's template has
+    (`strong`), with a reason when the reps moved and the model gave none; and the bike
+    warm-up first on every lift day in the season goals.md names."""
+    for d in plan.get("days", []):
+        lifts = [i for i in d.get("items", []) if i.get("exercise")]
+        if d.get("rest") or not lifts:
+            continue
+        scheme = (_template(lifts, shape) or {}).get("scheme", {})
+        for item in lifts:
+            has = scheme.get(item["exercise"])
+            if not has:
+                continue
+            item["strong"] = has
+            more = has["reps"] and (item.get("reps") or 0) > has["reps"]
+            if more and not item.get("changed"):
+                item["changed"] = "progression"
+        day = date.fromisoformat(d["date"])
+        if warmup_season(day, goals) and not any(i.get("warmup") for i in d["items"]):
+            d["items"].insert(0, dict(WARMUP))
+    return plan
+
+
 # --- output ----------------------------------------------------------------------------
+
+
+def differs(item):
+    """'Strong has 4 × 5 (reason)' when a lift's sets or reps are not its template's."""
+    has = item.get("strong")
+    if not has or (item.get("sets"), item.get("reps")) == (
+        has["sets"],
+        has["reps"] or item.get("reps"),
+    ):
+        return ""
+    why = f" ({item['changed']})" if item.get("changed") else ""
+    return f"Strong has {has['sets']} × {has['reps'] or '?'}{why}"
 
 
 def _item(i):
     if "text" in i:
-        return i["text"]
+        rounds = "; ".join(
+            f"R{n} {r.get('focus', '')}" for n, r in enumerate(i.get("rounds") or [], 1)
+        )
+        return i["text"].rstrip(". ") + f": {rounds}" if rounds else i["text"]
     load = f" @ {i['load_lb']} lb" if i.get("load_lb") else ""
-    return f"{i['exercise']} {i.get('sets', '?')}x{i.get('reps', '?')}{load}"
+    note = f" — {differs(i)}" if differs(i) else ""
+    return f"{i['exercise']} {i.get('sets', '?')}x{i.get('reps', '?')}{load}{note}"
 
 
 def render(plan, start, number, is_deload, why, fails, from_date=None):
@@ -521,9 +678,9 @@ def render(plan, start, number, is_deload, why, fails, from_date=None):
                 s["kind"] + (f" {s['minutes']} min" if s.get("minutes") else "")
                 for s in d["logged"]
             )
-            why = f" ({', '.join(d['missed_for'])})" if d.get("missed_for") else ""
+            missed = f" ({', '.join(d['missed_for'])})" if d.get("missed_for") else ""
             lines.append(
-                f"**{day:%a %b %-d}**: {'done: ' + did if did else 'no session logged' + why}."
+                f"**{day:%a %b %-d}**: {'done: ' + did if did else 'no session logged' + missed}."
             )
         elif d.get("rest"):
             lines.append(f"**{day:%a %b %-d}**: rest. {d.get('why', '')}".rstrip())
@@ -560,6 +717,8 @@ def run(week=None, brain=None, var=None, db=None, ctx=None, from_date=None):
     noted_rows = week_notes.rows_for(start, var)
     table = progression(lifts, start, is_deload, hold=week_notes.held(noted_rows))
     shape = habit(read_sessions(db))
+    injured = bool(week_notes.injuries(noted_rows))
+    warmup = any(warmup_season(start + timedelta(days=i), goals) for i in range(7))
     if ctx is None:
         _, ctx = week_context.run(week)
     ctx = with_assumed_work(ctx, ASSUME_WORK)
@@ -579,15 +738,15 @@ def run(week=None, brain=None, var=None, db=None, ctx=None, from_date=None):
         for i in range((from_date - start).days):
             day = (start + timedelta(days=i)).isoformat()
             planned = old.get(day) or {"date": day, "rest": True, "slot": None, "items": []}
-            why = [] if day in did else week_notes.reasons(noted_rows, day, start.isoformat())
-            earlier.append({**planned, "logged": did.get(day, []), "missed_for": why})
+            missed = [] if day in did else week_notes.reasons(noted_rows, day, start.isoformat())
+            earlier.append({**planned, "logged": did.get(day, []), "missed_for": missed})
     else:
         from_date = None
     ctx, train, noted = week_notes.apply(ctx, noted_rows, train, subtract)
     previous = out.read_text() if from_date and out.exists() else last_plan(start, var)
     user = prompt(
         start, number, is_deload, why, ctx, table, weeks, goals, previous, train, from_date, noted,
-        shape, done,
+        shape, done, warmup,
     )  # fmt: skip
     if brain is None:
         from light_labs.core.brain import brain_for
@@ -605,11 +764,12 @@ def run(week=None, brain=None, var=None, db=None, ctx=None, from_date=None):
         except (ValueError, json.JSONDecodeError) as e:
             fails = [f"reply was not the JSON asked for: {e}"]
             continue
-        fails = check(plan, ctx, table, train, shape)
+        fails = check(plan, ctx, table, train, shape, injured)
         if not fails:
             break
     if plan is None:
         raise RuntimeError(f"no usable plan: {fails[0]}")
+    plan = finish(plan, shape, goals)
     plan = {**plan, "days": earlier + plan.get("days", [])}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render(plan, start, number, is_deload, why, fails, from_date))

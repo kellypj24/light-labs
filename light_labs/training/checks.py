@@ -35,8 +35,10 @@ def item_key(item):
 
 
 def units(item):
-    """How many buttons an item gets: one per set, one for anything else."""
-    sets = item.get("sets")
+    """How many buttons an item gets: one per set, one per bag round, one for anything
+    else."""
+    rounds = item.get("rounds")
+    sets = len(rounds) if isinstance(rounds, list) and rounds else item.get("sets")
     return sets if isinstance(sets, int) and 0 < sets <= 20 else 1
 
 

@@ -174,9 +174,12 @@ _Updated 2026-11-25._
    Claude call (decided 2026-11-17). A replan shows what was logged on the days before
    it, with the noted reason beside a day without a session, and caps the sessions on the days left (one rest
    day in three); missed sessions are not made up.
-   Lift days follow Strong (`plan.habit`): at most the logged 2 lifts × 4 sets, each
-   one `Mix` template from the pool (the 8 longest since done), ordered by pattern
-   balance and leg placement, not sequence. PJ is open to changing, adding and renaming
+   Lift days follow Strong (`plan.habit`): each one `Mix` template from the pool (the
+   8 longest since done), ordered by pattern balance and leg placement, not sequence,
+   at the template's sets and reps (lift+bag, lift+bike and deload days included; only
+   an open injury may take sets off, shown with its reason). Nov 1–Mar 31 (`goals.md`)
+   every lift day starts with an 8 min bike warm-up added by code. Bag rounds and rides
+   link to the app's `/guide` (PJ's decisions, 2026-12-06). PJ is open to changing, adding and renaming
    templates from the history later; not started.
    Work calendar not shared yet (weekdays 08:00–17:00 assumed busy). The Claude desktop task keeps planning until two lab plans
    in a row pass review; then it's retired.

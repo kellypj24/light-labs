@@ -18,6 +18,13 @@ PJ = "pj@example.com"
 MON, TUE, WED = "2026-11-23", "2026-11-24", "2026-11-25"
 BENCH = {"exercise": "Bench <Press>", "sets": 3, "reps": 5, "load_lb": 47.5}
 RIDE = {"text": "Warm-up 10 min easy"}
+THU = "2026-11-26"
+BAG = {"text": "Bag 2x3 min / 1 min rest",
+       "rounds": [{"focus": "Jab-cross at 60%", "guide": ["jab-cross"]},
+                  {"focus": "Slips <low>", "guide": ["slip", "nonsense"]}]}  # fmt: skip
+ROW = {"exercise": "Row", "sets": 3, "reps": 5, "changed": "shoulder injury",
+       "strong": {"sets": 4, "reps": 5}}  # fmt: skip
+SPIN = {"text": "Bike warm-up 8 min", "guide": ["bike-warm-up"], "warmup": True}
 PLAN = {
     "glance": "Three sessions.",
     "days": [
@@ -27,6 +34,8 @@ PLAN = {
          "title": "Bike", "items": [RIDE], "why": ""},
         {"date": WED, "rest": True, "slot": None, "type": "rest", "outdoor": False,
          "title": "Rest", "items": [], "why": "Rain."},
+        {"date": THU, "rest": False, "slot": ["06:30", "07:30"], "type": "lift+bag",
+         "outdoor": False, "title": "Mix 4B", "items": [SPIN, ROW, BAG], "why": ""},
     ],
     "summary": {"total_minutes": 95, "split": "1 lift, 1 ride", "progressed": "", "cue": "Easy."},
 }  # fmt: skip
@@ -167,6 +176,33 @@ class AppTest(unittest.TestCase):
         self.assertIn("No plan for 2026-W49 yet.", self.call("/w/2026-W49")[1])
         for bad in ("/w/2026-W99", "/d/2026-02-31", "/w/x", "/training"):
             self.assertEqual(self.call(bad)[0], 404, bad)
+
+    def test_bag_rounds_get_a_button_each_and_link_to_the_guide(self):
+        body = self.call("/d/" + THU)[1]
+        self.assertIn("0 of 6 done", body)  # warm-up 1, row 3 sets, bag 2 rounds
+        self.assertIn("Strong has 4 × 5 (shoulder injury)", body)
+        self.assertIn('<a href="/guide#bike-warm-up">Bike warm-up before lifting</a>', body)
+        self.assertIn('<a href="/guide#rounds">Rounds: 6×3 min / 1 min rest</a>', body)
+        self.assertIn('Jab-cross at 60%<div class="links"><a href="/guide#jab-cross">', body)
+        self.assertIn("Slips &lt;low&gt;", body)
+        self.assertNotIn("nonsense", body)
+        self.assertEqual(self.tap(2, day=THU, item=BAG), (303, "/d/" + THU))
+        self.assertEqual(self.tap(3, day=THU, item=BAG)[0], 400)
+        self.assertIn("1 of 6 done", self.call("/d/" + THU)[1])
+        # Monday's lift matches Strong: nothing to say
+        self.assertNotIn("Strong has", self.call("/d/" + MON)[1])
+
+    def test_the_guide_explains_each_entry_and_links_out(self):
+        code, body = self.call("/guide")
+        self.assertEqual(code, 200)
+        self.assertIn('id="jab-cross"', body)
+        self.assertIn("1 jab, 2 cross, 3 lead hook", body)
+        self.assertIn('href="https://expertboxing.com/how-to-slip-punches" rel="noopener', body)
+        self.assertIn('<a href="/guide">Guide</a>', body)
+        for key, (group, name, text, link) in app_mod.guide.ENTRIES.items():
+            self.assertIn(group, app_mod.guide.GROUPS, key)
+            self.assertTrue(name and text, key)
+            self.assertTrue(link is None or link[1].startswith("https://"), key)
 
     def test_a_week_with_only_its_text_is_shown_as_text(self):
         history = self.var / "training" / "history"

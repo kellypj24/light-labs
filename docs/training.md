@@ -130,6 +130,36 @@ planned-versus-done still sees it.
 Until the work calendar is in `TRAINING_CALENDARS`, weekdays 08:00–17:00 count as busy;
 set `TRAINING_ASSUME_WORK=` (empty) in `.env` once it is.
 
+### Lift days match Strong
+
+PJ logs a lift day from its Strong template, so the plan may not ask him to edit one.
+
+| Rule | Where |
+|---|---|
+| Each lift has the sets its template last logged, and its reps when the lift is not in the progression table. On a lift+bag or lift+bike day and in a deload too: the bag or bike part is trimmed, never the lifts | `plan.check` |
+| Only an open injury note may take sets off a lift, with the reason in the item's `changed` | `plan.check` |
+| A deload lowers loads to 90%; sets and reps stay | `plan.progression` |
+| Every lift carries what Strong has (`strong`); a difference is shown beside it with its reason ("Strong has 4 × 4 (progression)" when a bodyweight lift adds a rep) | `plan.finish`, the app |
+
+### Bike warm-up
+
+A `- Bike warm-up before lifting: 11-01 to 03-31` line in `goals.md` names the season
+(month-day, may wrap the new year; no line, no warm-up). On every lift day inside it,
+code puts the warm-up first: 8 min on the IC4, RPE 2–3, 80–90 rpm, 3 min level 3, 3 min
+level 5, 2 min level 7. The model writes no general warm-up on those days (ramp-up sets
+stay) and leaves the minutes free in the slot. It is not one of the week's rides and
+not bike progress: tick it in the app and leave the Watch off, since Health would count
+it as a cardio session.
+
+### Bag rounds and the guide
+
+A bag item carries `rounds`, one entry per round with a `focus` and `guide` keys; a ride
+item carries `guide` keys. The keys come from `training/guide.py` (21 entries: how to
+read rounds and RPE, each punch and defensive move, zone 2, cadence, the IC4's level,
+the warm-up, the cool-down), each a few lines for someone new to the terms plus one
+written article, fetched and read when it was added. `plan.check` refuses a key that is
+not an entry, a bag session without rounds, and a ride that names none.
+
 ## Delivery
 
 Rush's hourly tick runs `lab training tick`'s logic:
@@ -190,7 +220,8 @@ remote: its own process (`workouts` LaunchAgent, `just workouts-install`), port 
 |---|---|
 | `/` | Today's session in its week; a strip of the week's days, each marked untouched, started or done |
 | `/d/<date>`, `/w/<week>` | Any day or week. A week with only its text (an imported note) is shown as text |
-| Set buttons | One per set, or one `Done` per item without sets. A tap checks it off, a second tap undoes it; the count and the day's mark follow |
+| `/guide` | The guide entries (`training/guide.py`). A bag round, a ride and the bike warm-up link to the entries they name |
+| Set buttons | One per set, one per bag round with the round's focus beside it, or one `Done` per item without either. A tap checks it off, a second tap undoes it; the count and the day's mark follow |
 | Notes box | `Log note`, `Replan` (around the note when there is one) and `Undo last note`: what `/note`, `/replan` and `/note undo` run. The reading or the outcome shows at the top of the page; a replan takes about a minute and the page reloads itself until it ends |
 | `/stats` | The training marts (`training/stats.py`): this week's sessions logged and ticked, the acute:chronic load against the 1.3 deload line, twelve weeks of adherence with minutes and app use, each lift's latest top set and e1RM change, and ticked items nothing else records. As fresh as Dagster's last run; the page says when |
 

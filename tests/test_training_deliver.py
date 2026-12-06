@@ -42,7 +42,9 @@ class DeliverTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.var = Path(tmp.name)
         self.phone, self.planner = Phone(), Planner(self.var)
-        env = mock.patch.dict(os.environ, {"WORKOUTS_URL": ""})  # a developer's .env sets it
+        env = mock.patch.dict(
+            os.environ, {"WORKOUTS_URL": "", "LAB_WORK_HOURS": "08:00-17:00"}
+        )  # a developer's .env sets them
         env.start()
         self.addCleanup(env.stop)
 
