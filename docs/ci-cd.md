@@ -123,6 +123,18 @@ Weekly, grouped, with a 7-day cooldown on every ecosystem (github-actions, uv, a
 for a week before it is proposed. `github-actions` keeps the SHA pins current; `uv` moves
 `uv.lock` with `pyproject.toml`.
 
+GitHub has no account-wide default for this file, so each repo carries its own and every
+entry groups its PRs:
+
+| Repo shape | Entry |
+|---|---|
+| One directory per ecosystem | a group with `patterns: ["*"]`; add `update-types: [minor, patch]` to keep majors as separate PRs (this repo groups them too) |
+| Several directories of one ecosystem | one entry with `directories` and a group with `group-by: dependency-name`: one PR per dependency across the directories |
+
+`lab dependabot status --all` (`light_labs/dependabot.py`) reads every checkout in `~` and
+fails on a repo with manifests (`uv.lock`, `package.json`, workflows) and no config, a
+manifest no entry of its ecosystem covers, or an entry with no `groups`.
+
 ## Pushing from Claude Code
 
 `~/.claude/hooks/pre-push-check.sh` blocks pushes from Claude sessions. This repo opted in

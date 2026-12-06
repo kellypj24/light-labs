@@ -960,6 +960,24 @@ def cmd_python(args):
     sys.exit(1 if failed else 0)
 
 
+def cmd_dependabot(args):
+    """Dependabot config for one repo (exit 1 on an error) or, with --all, every checkout in ~."""
+    from light_labs import dependabot
+
+    repos = [Path(args.repo).resolve()]
+    if args.all:
+        # A worktree's .git is a file; it is its repo's branch, not another repo.
+        repos = sorted(p.parent for p in Path.home().glob("*/.git") if p.is_dir())
+    failed = False
+    for repo in repos:
+        result = dependabot.audit(repo)
+        if result is None:
+            continue
+        dependabot.report(repo, result, sys.stdout)
+        failed = failed or bool(result["errors"])
+    sys.exit(1 if failed else 0)
+
+
 def cmd_git(args):
     from light_labs import gitops
 
@@ -1186,6 +1204,14 @@ def parser():
     pins_p.add_argument(
         "--all", action="store_true", help="every git checkout in ~ with a pyproject.toml"
     )
+    dependabot_p = sub.add_parser("dependabot", help="Dependabot config (any repo)")
+    depcmd = dependabot_p.add_subparsers(dest="cmd", required=True)
+    dep_p = depcmd.add_parser(
+        "status",
+        help="manifests no entry covers, entries with no groups (light_labs/dependabot.py)",
+    )
+    dep_p.add_argument("-C", dest="repo", default=".", help="repository (default: cwd)")
+    dep_p.add_argument("--all", action="store_true", help="every git checkout in ~ with a manifest")
     deploy_p = sub.add_parser("deploy", help="run a service from a fixed commit of origin")
     deploy_p.add_argument("target", choices=["lab", "hermes", "radar"])
     deploy_p.add_argument("--ref", default="main", help="branch on origin (default: main)")
@@ -1444,7 +1470,7 @@ def main(argv=None):
     if args.robot == "radar":
         raise SystemExit(radar_cli.run(args))
     if args.robot in ("roster", "skills", "git", "google", "roll", "mcp", "deploy", "board",
-                      "heavy", "python", "brief", "dash", "feed"):  # fmt: skip
+                      "heavy", "python", "dependabot", "brief", "dash", "feed"):  # fmt: skip
         globals()[f"cmd_{args.robot}"](args)
         return
     if args.robot in ("evals", "queue", "claude", "calibration", "training"):
