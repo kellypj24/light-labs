@@ -32,7 +32,8 @@ _Updated 2026-11-25._
   drafts then pending were rejected as superseded. Back on: `RUSH_BOARD=1`.
   In its place: `lab board weekly`, one page a week in the Bat Computer (`agent-net/week.md`
   in the vault), written after Friday 15:00 from the week's board. The Bat Computer runs
-  it hourly; it does nothing once that week's page exists. First page waits on the edge,
+  it hourly; it does nothing once that week's page exists. It leads with what touches
+  PJ's interests (`var/board/interests.md`) and says what each thing is. First page waits on the edge,
   unreachable since 2026-12-05.
 - Roll (DLN-102) live: Dependabot chores across PJ's repos (`lab roll chores`), mail
   cleanup, and the `mail-keep` weapon on `qwen2.5:14b`. Her chores answers now come from
