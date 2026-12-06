@@ -4,7 +4,7 @@
 lab roll chores -C ~/data-engineering                   # dry run: what would merge, what holds
 lab roll chores -C ~/data-engineering --apply --admin   # merge what Claude approves, queue the rest
 lab roll chores --all --apply [--text]                  # every repo in ROLL_CHORES_REPOS
-lab roll scorecard                                      # Roll against Claude and PJ, by tier
+lab roll scorecard                                      # Roll against Claude and PJ, by brain and tier
 ```
 
 In Roll's Telegram chat: `/chores` runs `--all --apply` and texts the summary (merges and
@@ -25,10 +25,27 @@ subscription) decides; code guards both.
 
 | Step | Who | What |
 |---|---|---|
-| Answer | Roll, local (`ROLL_CHORES_BRAIN`, default `ollama:llama3.1:8b`) | "Safe to merge with no human review?" yes/no by token probability. Recorded, never acted on. Skipped while a fight runs. |
+| Answer | Roll, local (`ROLL_CHORES_BRAIN`, default `ollama:llama3.1:8b`) | "Safe to merge with no human review?" yes/no by token probability, from her rules, the PR and what code found in the repo (below). Recorded, never acted on. Skipped while a fight runs. |
 | Guard | code | Dependabot author, CI green, mergeable, and main has not changed the PR's directory (`.github/` for root PRs) since its head: CI that never ran against current code doesn't count. Otherwise HOLD without calling Claude; a stale PR gets `@dependabot rebase` on `--apply` and is decided again at its new head. CI still running or mergeability `UNKNOWN` (GitHub recomputes it after every push to main) is not a decision: the PR shows `later`, nothing is recorded, and the next run decides. |
 | Decide | Claude, cheapest first | Every review starts at haiku and climbs `ROLL_CHORES_LADDER` (default `haiku,sonnet,opus`) only while it isn't settled; see below. Haiku reads the PR only; the rungs above get read-only Read/Grep/Glob in the repo. Each rung answers MERGE, HOLD or ESCALATE, and critiques Roll's answer. |
 | Merge | code, `--apply` only | `gh pr merge --squash --match-head-commit <reviewed sha>`, plus `--admin` when the run passes it; the squash body says who decided. At most one merge per directory per run (lock files conflict; Dependabot rebases the rest) and 10 in 24 hours across repos. Past the cap a PR is `later`, checked before Roll or Claude is asked, and nothing is recorded. |
+
+## What Roll reads
+
+Big brother's upper rungs grep the repo before they answer; Roll cannot, so code does the
+mechanical part for her (`light_labs/agents/roll/evidence.py`) and her prompt
+(`chores.roll_state`) is three parts:
+
+| Part | Content |
+|---|---|
+| Rules (`chores.GUIDE`) | When yes, when no: big brother's rules plus what his critiques said she got wrong (a "breaking" heading in a dev tool's notes, a dropped Python older than the project's, cut notes). |
+| The PR (`chores.state`) | Title, bump, files, CI, notes. A grouped PR lists its packages and the largest jump. Big brother reads this part only. |
+| What code found | CI jobs that ran and passed and the ones skipped (jobs named for the PR's directory first); the project's `requires-python` and pinned Python; where `pyproject.toml` declares the package, or that only the lock file names it; the Python files that import it; for an Action, the workflows that use it and whether each ran on this PR; for a Terraform provider, the `.tf` files that name it. |
+
+Evidence is read through git at the PR's head when the checkout has that commit, else at
+`origin/main`; never the working tree. The lines are stored on the queue item
+(`facts.evidence`). `chores.ANSWER` numbers her prompt and is recorded with each answer:
+the scorecard and the calibration pairs keep answers to different prompts apart.
 
 ## The ladder
 
@@ -42,7 +59,8 @@ rung whose MERGE stands alone (patch: haiku, minor: sonnet, major: opus).
 | MERGE at or above the floor | merged |
 | MERGE below the floor | the next rung is asked; if it says MERGE too, merged (a major bump two cheaper models agree on never reaches opus) |
 | HOLD | final, except from the bottom rung, whose HOLD is checked by the next one before it costs PJ's time |
-| ESCALATE, no verdict, or a failed call | the next rung is asked; from the top rung it is a HOLD for PJ |
+| ESCALATE or no verdict | the next rung is asked; from the top rung it is a HOLD for PJ |
+| A failed call | the next rung is asked; when the last rung asked failed too, the PR is `later`: nothing is recorded and the next run decides (Claude being unreachable is not a judgment of the PR) |
 
 The PR's notes are cut at 3,000 characters; the prompt says a cut is not a reason to
 ESCALATE (the first dry run sent ruff patch bumps to opus over it), and that `deps-dev`
@@ -93,7 +111,8 @@ probability, Claude's model, verdict, reason and critique, and the PR facts. Hol
 pending; when PJ merges or closes the PR, the next run records that in `reason`. A rebase
 re-decides the PR.
 
-`lab roll scorecard` per tier: agreement with Claude, false yeses (Roll said merge, Claude
+`lab roll scorecard` per brain and prompt, then per tier, one row per PR (its latest
+review; a rebase is not a second PR): agreement with Claude, false yeses (Roll said merge, Claude
 held: the costly mistake), holds PJ merged anyway (Claude too cautious), Claude calls made
 and which rung settled each review. A tier that haiku settles almost every time is the
 next one for Roll to earn; one that keeps climbing shows what the cheap rungs can't see.
@@ -102,6 +121,7 @@ next one for Roll to earn; one that keeps climbing shows what the cheap rungs ca
 
 ```bash
 lab roll chores-fixtures                              # append new Claude-reviewed PRs
+lab roll chores-fixtures --rebuild                    # write every fixture again from the record
 just eval dependabot-merge mega-man,proto-14b,bass 3  # the fight (ask PJ first)
 ```
 
@@ -109,7 +129,10 @@ just eval dependabot-merge mega-man,proto-14b,bass 3  # the fight (ask PJ first)
 review: the record's facts plus the PR's notes, refetched (Dependabot PRs in public repos
 are public, so no rewrite). Label `merge` / `hold` is Claude's verdict, or `merge` when PJ
 merged a hold himself; a close carries no label (Dependabot closes what it supersedes).
-PRs code held never reached Claude and make no fixture. The stage scores the same
+PRs code held never reached Claude and make no fixture, and neither does a review Claude
+never answered. Each fixture carries the date it was reviewed and the evidence lines; for
+records from before evidence was gathered, `chores-fixtures` gathers them from the repo as
+it is today. Rebuild after a change to what Roll is shown. The stage scores the same
 `chores.answer` call a run records.
 
 A wrong answer merges without review, so the bar is 0.95 and zero false yeses (PJ

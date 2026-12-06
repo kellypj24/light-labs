@@ -59,9 +59,12 @@ def fixture_ids(stage):
 
 def chores_pairs(var):
     """Roll's answer on each Dependabot PR she was asked about, labelled by Claude's
-    MERGE or HOLD. Items queued before the brain was recorded have brain None; the same PR
-    decided again after a rebase is its own pair (a new head). PRs that are
-    dependabot-merge fixtures are left out."""
+    MERGE or HOLD. The same PR
+    decided again after a rebase is its own pair (a new head). Left out: PRs that are
+    dependabot-merge fixtures, reviews Claude never answered, and answers to an earlier
+    prompt (chores.ANSWER): a map fitted to those would be applied to a different question."""
+    from light_labs.agents.roll.chores import ANSWER, unreached
+
     scored = fixture_ids("dependabot-merge")
     out = []
     for path in sorted((Path(var) / "roll" / "queue").glob("*/*.json")):
@@ -71,6 +74,8 @@ def chores_pairs(var):
             item.get("kind") != "dependabot"
             or not roll
             or bb.get("verdict") not in ("MERGE", "HOLD")
+            or unreached(item)
+            or roll.get("answer") != ANSWER
         ):
             continue
         t = item.get("target") or {}
