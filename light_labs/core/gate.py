@@ -41,6 +41,9 @@ SOURCES = {
     # board mentions, PRs and CI outside the client repos, queue counts, the forecast,
     # and calendar counts and times (no titles or places).
     "rush/brief": {"board"},
+    # Weekly board page (agents/rush/weekly.py): titles, authors, new tasks' descriptions,
+    # and comments by a person or naming PJ. Nothing of PJ's own.
+    "board/weekly": {"board"},
     "roll/keep": {"mail"},
     "roll/keep-teacher": set(),  # sanitized view, personal mail skipped
     "roll/keep-fixtures": set(),
