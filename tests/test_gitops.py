@@ -309,7 +309,15 @@ class LandTest(RepoCase):
 
         self.repo.responses[key] = answer
 
+    def test_a_repo_without_workflows_is_not_waited_on(self):
+        self.answers(("pr", "checks"), gitops.GitError("gh pr checks: no checks reported"))
+        naps = []
+        self.assertEqual(gitops.wait_for_checks(self.repo, 9, sleep=naps.append), [])
+        self.assertEqual(naps, [])
+
     def test_checks_not_reported_yet_are_waited_for(self):
+        (self.path / ".github" / "workflows").mkdir(parents=True)
+        (self.path / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
         self.answers(
             ("pr", "checks"),
             gitops.GitError("gh pr checks: no checks reported on the 'feature/x' branch"),

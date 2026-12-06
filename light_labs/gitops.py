@@ -393,8 +393,15 @@ def ship(repo, message=None, title=None, body=None, check=None, out=sys.stdout):
 # --- land -------------------------------------------------------------------------------
 
 
+def has_workflows(repo):
+    """Does this checkout carry a GitHub Actions workflow?"""
+    top = Path(repo.git("rev-parse", "--show-toplevel"))
+    return any((top / ".github" / "workflows").glob("*.y*ml"))
+
+
 def wait_for_checks(repo, pr, timeout=1800, every=20, sleep=time.sleep):
-    """The PR's checks once none is pending (or the timeout passes)."""
+    """The PR's checks once none is pending (or the timeout passes). [] at once in a repo
+    with no workflows when GitHub reports none: nothing is coming."""
     deadline = time.monotonic() + timeout
     while True:
         try:
@@ -403,6 +410,8 @@ def wait_for_checks(repo, pr, timeout=1800, every=20, sleep=time.sleep):
             if "no checks reported" not in str(e):
                 raise
             checks = []  # just pushed: GitHub hasn't started them yet
+            if not has_workflows(repo):
+                return checks
         if checks and all(c["bucket"] != "pending" for c in checks):
             return checks
         if time.monotonic() > deadline:
@@ -474,7 +483,7 @@ def land(repo, pr, wait=True, out=sys.stdout, sleep=time.sleep):
         if any(c["bucket"] in ("fail", "cancel") for c in checks):
             out.write("FAILED\n" + failure_report(repo, checks) + "\n")
             raise GitError(f"#{pr} not merged")
-        out.write(f"green ({len(checks)} checks)\n")
+        out.write(f"green ({len(checks)} checks)\n" if checks else "no checks in this repo\n")
     # Merge and delete the branch on GitHub only: `gh pr merge --delete-branch` also
     # switches this checkout to main, which git refuses while another worktree has it.
     try:
