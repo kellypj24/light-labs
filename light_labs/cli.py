@@ -227,6 +227,30 @@ def training_note(args):
         raise SystemExit("lab training note <text> | --undo")
 
 
+def _write_page(text, out):
+    """A Markdown export to stdout, or to a file written whole and then renamed."""
+    if not out:
+        print(text, end="")
+        return
+    out = Path(out).expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(out)
+    print(f"wrote {out}")
+
+
+def evals_scoreboard(args):
+    """The lab's scoreboard as Markdown: weapons, autonomy, calibration, Claude's share."""
+    from light_labs.evals import scoreboard
+
+    try:
+        text = scoreboard.markdown(scoreboard.report())
+    except scoreboard.Unavailable as e:
+        sys.exit(f"lab evals scoreboard: {e}")  # an earlier export stays as it was
+    _write_page(text, args.out)
+
+
 def training_export(args):
     """The training marts as Markdown, to stdout or a file (written whole, then renamed)."""
     from light_labs.training import stats
@@ -235,15 +259,7 @@ def training_export(args):
         text = stats.markdown(stats.report())
     except stats.Unavailable as e:
         sys.exit(f"lab training export: {e}")  # an earlier export stays as it was
-    if not args.out:
-        print(text, end="")
-        return
-    out = Path(args.out).expanduser()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_name(out.name + ".tmp")
-    tmp.write_text(text)
-    tmp.replace(out)
-    print(f"wrote {out}")
+    _write_page(text, args.out)
 
 
 def training_app(args):
@@ -1186,6 +1202,9 @@ def parser():
     cancel_p = ecmd.add_parser("cancel", help="record why a fight was stopped")
     cancel_p.add_argument("run_id")
     cancel_p.add_argument("--reason", required=True)
+    ecmd.add_parser(
+        "scoreboard", help="weapons, autonomy, calibration and Claude's share as Markdown"
+    ).add_argument("--out", help="write this file instead of stdout")
     runs_p = ecmd.add_parser("runs", help="recent runs from marts.fct_eval_runs, newest first")
     runs_p.add_argument("--stage")
     runs_p.add_argument("--contestant")
