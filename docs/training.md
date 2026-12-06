@@ -222,6 +222,7 @@ just workouts-install
 tailscale serve --bg --http 8080 http://127.0.0.1:8788
 # .env
 WORKOUTS_URL=http://<mac>.<tailnet>.ts.net:8080
+BATCOMPUTER_URL=http://<mac>.<tailnet>.ts.net:8082   # optional: a header link to the Bat Computer
 ```
 
 On the phone, Share → Add to Home Screen gives it its own icon and title. No offline use:

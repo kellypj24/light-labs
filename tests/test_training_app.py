@@ -109,6 +109,15 @@ class AppTest(unittest.TestCase):
         self.assertIn("<title>Workouts</title>", body)
         self.assertNotIn("Rush", body)
 
+    def test_the_header_links_to_the_bat_computer_when_its_address_is_set(self):
+        with mock.patch.dict("os.environ", {"BATCOMPUTER_URL": ""}):
+            self.assertNotIn("Bat Computer", app_mod.shell("t", ""))
+        with mock.patch.dict("os.environ", {"BATCOMPUTER_URL": "javascript:alert(1)"}):
+            self.assertNotIn("Bat Computer", app_mod.shell("t", ""))
+        with mock.patch.dict("os.environ", {"BATCOMPUTER_URL": 'http://mac.ts.net:8082/"><b>'}):
+            page = app_mod.shell("t", "")
+        self.assertIn('<a href="http://mac.ts.net:8082/&quot;&gt;&lt;b&gt;">Bat Computer</a>', page)
+
     def test_it_needs_an_allowed_login_and_this_machines_host(self):
         self.assertEqual(self.call("/", login=None)[0], 403)
         self.assertEqual(self.call("/", login="someone@else.com")[0], 403)
