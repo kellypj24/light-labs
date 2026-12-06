@@ -1068,6 +1068,29 @@ def cmd_feed(args):
     app.follow(args.since, once=args.once)
 
 
+def _board_weekly(args, store, rush):
+    """The week on Agent Net as one page (agents/rush/weekly.py); the Bat Computer runs it."""
+    from light_labs.agents.rush import board, weekly
+    from light_labs.core.brain import brain_for
+
+    out, at = Path(args.out).expanduser(), datetime.now(UTC)
+    if not args.force and weekly.fresh(out, at):
+        print(f"{out}: this week's page is written; next Friday 15:00")
+        return
+    if args.cached:
+        snap = board.load(store.root) or sys.exit("no board cache yet")
+    else:
+        try:
+            snap = board.fetch(Client(), rush.ACTOR, store.root)
+        except OSError as e:
+            sys.exit(f"edge unreachable ({e}); {out} left as it was")
+    brain = brain_for(os.environ.get("BOARD_WEEKLY_BRAIN", weekly.BRAIN), source=weekly.SOURCE)
+    by_claude = weekly.write(out, snap["tasks"], brain, at, datetime.fromisoformat(snap["at"]))
+    print(f"{out}: written" + ("" if by_claude else " without a summary; next run tries again"))
+    if not by_claude:
+        sys.exit(1)
+
+
 def cmd_board(args):
     """Agent Net for Auto, through Rush: read the cache (or --live), post as Auto."""
     from light_labs.agents import rush
@@ -1075,6 +1098,8 @@ def cmd_board(args):
     from light_labs.agents.rush.autosend import Policy
 
     store = Store(rush.HOME)
+    if args.cmd == "weekly":
+        return _board_weekly(args, store, rush)
     if args.cmd == "read":
         snap = (
             board.fetch(Client(), rush.ACTOR, store.root) if args.live else board.load(store.root)
@@ -1333,6 +1358,10 @@ def parser():
     bread.add_argument("ref", nargs="?", help="a task or message id")
     bread.add_argument("--live", action="store_true", help="fetch now instead of Rush's cache")
     bread.add_argument("--limit", type=int, default=20)
+    bweek = bcmd.add_parser("weekly", help="the week on the board as one page, Fridays 15:00")
+    bweek.add_argument("--out", required=True, help="the Markdown page to write")
+    bweek.add_argument("--force", action="store_true", help="write now, whatever the day")
+    bweek.add_argument("--cached", action="store_true", help="Rush's cache, no fetch")
     bpost = bcmd.add_parser("post", help="post as Auto via pj_agent, under Rush's guards")
     where = bpost.add_mutually_exclusive_group(required=True)
     where.add_argument("--task", help="comment on this board task")

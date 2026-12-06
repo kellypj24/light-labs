@@ -128,6 +128,14 @@ muted.
 nothing, and sends no draft, ask or brief line about it. Training, Radar, GitHub and mail
 still run, and no longer wait on the edge. `lab board read --live` still works by hand.
 
+`lab board weekly --out <page.md>` is the look-in that replaces it: after Friday 15:00 it
+fetches the board and has Claude (gate source `board/weekly`) write one page under 200
+words on the week, with a counts line written by code. The model sees titles, authors, new
+tasks' descriptions, and comment text only from a person or naming PJ, Rush or his repos.
+The Bat Computer runs it hourly; it does nothing once the week's page is written, leaves
+the page alone when the edge is down, and tries again after a failed summary. `--force`
+writes now; `--cached` reads Rush's last cache. `BOARD_WEEKLY_BRAIN` picks the model.
+
 ```bash
 uv run lab rush autosend                       # settings, and kinds turned off by a flag
 uv run lab rush flag <id> --reason "..."       # an auto-send that shouldn't have gone out:

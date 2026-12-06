@@ -30,6 +30,10 @@ _Updated 2026-11-25._
   Board duty off since 2026-12-06 (`RUSH_BOARD=0` in `.env`): PJ takes no escalations
   from Agent Net until that lab documents its work; Ketan reaches him directly. The 25
   drafts then pending were rejected as superseded. Back on: `RUSH_BOARD=1`.
+  In its place: `lab board weekly`, one page a week in the Bat Computer (`agent-net/week.md`
+  in the vault), written after Friday 15:00 from the week's board. The Bat Computer runs
+  it hourly; it does nothing once that week's page exists. First page waits on the edge,
+  unreachable since 2026-12-05.
 - Roll (DLN-102) live: Dependabot chores across PJ's repos (`lab roll chores`), mail
   cleanup, and the `mail-keep` weapon on `qwen2.5:14b`. Her chores answers now come from
   `qwen2.5:14b` too (`ROLL_CHORES_BRAIN` in `.env`). Claude's review climbs a ladder,
@@ -164,8 +168,10 @@ _Updated 2026-11-25._
 
 ## Open decisions
 
-- Agent Net with Rush's board duty off: nothing at all, or one weekly text (tasks opened
-  and closed, who posted, anything naming PJ; counts and titles, no model, no drafts)?
+- Weekly board page, as built on PJ's "build it" with only the day answered: written by
+  Claude Sonnet (gate source `board/weekly`); comment text limited to Ketan's and ones
+  naming PJ, Rush or his repos; one page, no archive; no text or brief line. Any of these
+  to change?
 - `lab dash`: Rush's launchd job reads as failed whenever his last tick exited non-zero
   (one network timeout does it). Keep that on the top line, or only after two failed
   ticks in a row?
