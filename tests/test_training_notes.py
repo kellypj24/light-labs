@@ -1,8 +1,10 @@
 import json
+import os
 import tempfile
 import unittest
 from datetime import date, datetime
 from pathlib import Path
+from unittest import mock
 
 from light_labs.training import notes, plan
 
@@ -80,6 +82,9 @@ class RecordTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.var = Path(tmp.name)
+        env = mock.patch.dict(os.environ, {"LAB_WORK_HOURS": "08:00-17:00"})  # .env may differ
+        env.start()
+        self.addCleanup(env.stop)
 
     def parser(self, text, today):
         return [row(kind="chore", what=text, day=today.isoformat())]

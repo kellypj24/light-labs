@@ -12,6 +12,10 @@ Access is the remote's (`core/tailnet.py`): 127.0.0.1 behind `tailscale serve`, 
 tailnet login, this machine's Host, a per-process token on every form. Stdlib only; pages
 render on the server and `/app.js` saves a check-off without a reload. `/stats` shows the
 training marts (`training/stats.py`).
+
+A bag item has a button per round with that round's focus beside it. Rounds and bike
+items link to `/guide` (`training/guide.py`): what each term means and what to practice.
+A lift whose sets or reps are not its Strong template's says so, with the reason.
 """
 
 import html
@@ -29,8 +33,9 @@ from urllib.parse import parse_qs, urlparse
 
 from light_labs.core.store import now
 from light_labs.core.tailnet import LOOPBACK, refusal, tailnet_hosts, tailnet_login
-from light_labs.training import deliver
+from light_labs.training import deliver, guide
 from light_labs.training.checks import check, checks, item_key, plan, plan_days, units
+from light_labs.training.plan import differs
 
 NAME = "Workouts"
 PORT = 8788
@@ -185,6 +190,19 @@ h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(-
 .sets form { margin:0; }
 .sets button { min-width:52px; height:48px; padding:0 14px; border-radius:24px;
   border:2px solid var(--line); background:none; color:var(--fg); font:600 17px inherit; }
+.round { display:flex; align-items:center; gap:12px; margin-top:10px; }
+.round form { margin:0; flex:none; }
+.round div { font-size:15px; }
+.links { font-size:13px; margin-top:6px; }
+.links a { margin-right:12px; white-space:nowrap; }
+.differs { color:var(--accent); font-size:14px; margin-top:4px; }
+.entry { scroll-margin-top:12px; }
+.entry:target { border-color:var(--accent); }
+.entry b { display:block; margin-bottom:4px; }
+.entry p { margin:0 0 6px; font-size:15px; }
+.sets button, .round button { min-width:52px; height:48px; padding:0 14px; border-radius:24px;
+  border:2px solid var(--line); background:none; color:var(--fg); font:600 17px inherit; }
+.round button.on { background:var(--on); border-color:var(--on); color:var(--on-fg); }
 .sets button.on { background:var(--on); border-color:var(--on); color:var(--on-fg); }
 details { margin:12px 0; }
 summary { color:var(--muted); font-size:14px; cursor:pointer; }
@@ -225,7 +243,7 @@ textarea { width:100%; min-height:72px; font:16px/1.4 inherit; padding:10px;
 # Saves a check-off without a reload; without it each button is a plain form post.
 APP_JS = """document.addEventListener("submit", async (e) => {
   const form = e.target;
-  if (!form.matches(".sets form")) return;
+  if (form.getAttribute("action") !== "/check") return;
   e.preventDefault();
   const button = form.querySelector("button");
   const done = form.elements.done;
@@ -272,7 +290,7 @@ def shell(title, body, refresh=None):
 <link rel="apple-touch-icon" href="/icon.png"><link rel="icon" href="/icon.png">
 <link rel="manifest" href="/manifest.webmanifest">{again}
 <title>{esc(title)}</title><style>{STYLE}</style></head><body>
-<header><b><a href="/">{NAME}</a></b><a href="/">Today</a><a href="/stats">Stats</a>{bat_link()}</header>
+<header><b><a href="/">{NAME}</a></b><a href="/">Today</a><a href="/guide">Guide</a><a href="/stats">Stats</a>{bat_link()}</header>
 <main>{body}</main><script src="/app.js"></script></body></html>"""
 
 
@@ -286,6 +304,30 @@ def dose(item):
         return ""
     out = f"{item.get('sets', '?')} × {item.get('reps', '?')}"
     return out + (f" @ {item['load_lb']:g} lb" if item.get("load_lb") else "")
+
+
+def guide_links(keys):
+    """Links to the guide entries a round or an item names; unknown keys are dropped."""
+    seen = [k for k in dict.fromkeys(keys or ()) if guide.known(k)]
+    return "".join(f'<a href="/guide#{esc(k)}">{esc(guide.title(k))}</a>' for k in seen)
+
+
+def guide_page():
+    out = []
+    for group in guide.GROUPS:
+        out.append(f"<h2>{esc(group)}</h2>")
+        for key in guide.keys(group):
+            _, name, text, link = guide.ENTRIES[key]
+            more = (
+                f'<a href="{esc(link[1])}" rel="noopener noreferrer">{esc(link[0])} ↗</a>'
+                if link
+                else ""
+            )
+            out.append(
+                f'<div class="item entry" id="{esc(key)}"><b>{esc(name)}</b>'
+                f'<p>{esc(text)}</p><div class="links">{more}</div></div>'
+            )
+    return shell(f"{NAME} · guide", "".join(out))
 
 
 class App:
@@ -405,19 +447,37 @@ class App:
         for item in day.get("items", []):
             key, n_units = item_key(item), units(item)
             have = done.get((day["date"], key), set())
-            buttons = "".join(
-                '<form method="post" action="/check">'
-                + self.hidden(date=day["date"], item=key, n=n, done=0 if n in have else 1)
-                + f'<button class="{"on" if n in have else ""}">'
-                + (str(n) if "exercise" in item else "Done")
-                + "</button></form>"
-                for n in range(1, n_units + 1)
-            )
+            rounds = item.get("rounds") or []
+
+            def button(n, key=key, have=have, numbered="exercise" in item or bool(rounds)):
+                return (
+                    '<form method="post" action="/check">'
+                    + self.hidden(date=day["date"], item=key, n=n, done=0 if n in have else 1)
+                    + f'<button class="{"on" if n in have else ""}">'
+                    + (str(n) if numbered else "Done")
+                    + "</button></form>"
+                )
+
             name = esc(item.get("exercise") or item.get("text"))
-            cards.append(
+            links = guide_links((["rounds"] if rounds else []) + (item.get("guide") or []))
+            head = (
                 f'<div class="item"><div>{name}</div><div class="dose">{esc(dose(item))}</div>'
-                f'<div class="sets">{buttons}</div></div>'
+                + (f'<div class="differs">{esc(differs(item))}</div>' if differs(item) else "")
+                + (f'<div class="links">{links}</div>' if links else "")
             )
+            if rounds:
+                body = "".join(
+                    f'<div class="round">{button(n)}<div>{esc(r.get("focus"))}'
+                    f'<div class="links">{guide_links(r.get("guide"))}</div></div></div>'
+                    for n, r in enumerate(rounds, 1)
+                )
+            else:
+                body = (
+                    '<div class="sets">'
+                    + "".join(button(n) for n in range(1, n_units + 1))
+                    + "</div>"
+                )
+            cards.append(head + body + "</div>")
         cls = "count done" if total and got == total else "count"
         return (
             f'<span id="count" class="{cls}">{count_text(got, total)}</span>'
@@ -536,6 +596,8 @@ def handler(app):
                     return self._send(200, app.week_page(parts[1]))
             except ValueError:  # 2026-02-31, 2026-W99
                 return self._missing()
+            if parts == ["guide"]:
+                return self._send(200, guide_page())
             if parts == ["stats"]:
                 return self._send(200, app.stats_page())
             if parts == ["app.js"]:
