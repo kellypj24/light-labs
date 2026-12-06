@@ -16,6 +16,7 @@ training marts (`training/stats.py`).
 
 import html
 import json
+import os
 import re
 import secrets
 import struct
@@ -253,6 +254,14 @@ APP_JS = """document.addEventListener("submit", async (e) => {
 """
 
 
+def bat_link():
+    """A header link to the Bat Computer, or '' when `BATCOMPUTER_URL` is unset."""
+    url = os.environ.get("BATCOMPUTER_URL", "").strip()
+    if not url.startswith(("http://", "https://")):
+        return ""
+    return f'<a href="{esc(url)}">Bat Computer</a>'
+
+
 def shell(title, body, refresh=None):
     again = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -263,7 +272,7 @@ def shell(title, body, refresh=None):
 <link rel="apple-touch-icon" href="/icon.png"><link rel="icon" href="/icon.png">
 <link rel="manifest" href="/manifest.webmanifest">{again}
 <title>{esc(title)}</title><style>{STYLE}</style></head><body>
-<header><b><a href="/">{NAME}</a></b><a href="/">Today</a><a href="/stats">Stats</a></header>
+<header><b><a href="/">{NAME}</a></b><a href="/">Today</a><a href="/stats">Stats</a>{bat_link()}</header>
 <main>{body}</main><script src="/app.js"></script></body></html>"""
 
 

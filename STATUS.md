@@ -132,7 +132,8 @@ _Updated 2026-11-25._
    plan Sunday evening, asks for stale Strong or Health files, refreshes the plan when a
    requested one lands, `/replan` on demand; `/plan` texts a stored plan. The plan is
    also a phone web app, Workouts (`lab training app`, `workouts` LaunchAgent, tailnet
-   port 8080): today's session, a button per set, notes and replans. Check-offs
+   port 8080): today's session, a button per set, notes and replans; its header links
+   to the Bat Computer when `BATCOMPUTER_URL` is set. Check-offs
    (`var/training/checks.jsonl`) land in DuckDB as an addition to Strong and Health,
    never a replacement: `checked_sessions` beside `completed_sessions` in
    `mart_training_adherence`, and `mart_workouts_usage` for how the app is used and for
