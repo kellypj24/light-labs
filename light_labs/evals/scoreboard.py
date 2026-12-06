@@ -13,6 +13,8 @@ from light_labs.evals import results
 
 WEEKS = 6
 FIGHTS = 8
+SCRIPTABLE = ("git", "github", "checks", "wait", "network", "services")
+_SUMS = ", ".join(f"sum(output_tokens) FILTER (WHERE task_type = '{t}') AS {t}" for t in SCRIPTABLE)
 
 QUERIES = {
     "weapons": """
@@ -35,6 +37,12 @@ QUERIES = {
             sum(call_count) FILTER (WHERE is_deterministic) AS deterministic_calls,
             sum(output_tokens) AS output_tokens,
             sum(output_tokens) FILTER (WHERE is_deterministic) AS deterministic_tokens
+        FROM marts.mart_claude_task_weekly
+        GROUP BY week_start ORDER BY week_start DESC LIMIT {WEEKS}
+    """,
+    # The is_deterministic task types, for shares of the week's output tokens.
+    "scriptable": f"""
+        SELECT week_start, {_SUMS}, sum(output_tokens) AS total
         FROM marts.mart_claude_task_weekly
         GROUP BY week_start ORDER BY week_start DESC LIMIT {WEEKS}
     """,
@@ -160,6 +168,16 @@ def markdown(rep):
             _share(c["deterministic_calls"], c["calls"]),
             f"{int(c['output_tokens'] or 0):,}",
             _share(c["deterministic_tokens"], c["output_tokens"]),
+        ],
+    )
+    _table(
+        out,
+        "Scriptable calls, share of the week's output tokens",
+        rep.get("scriptable"),
+        ["Week of", *SCRIPTABLE],
+        lambda c: [
+            f"{c['week_start']:%b} {c['week_start'].day}",
+            *(_share(c[t], c["total"]) or "0%" for t in SCRIPTABLE),
         ],
     )
     _table(

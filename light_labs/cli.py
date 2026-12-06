@@ -967,6 +967,8 @@ def cmd_git(args):
     try:
         if args.cmd == "status":
             gitops.status(repo, pr=args.pr, fetch=not args.no_fetch)
+        elif args.cmd == "start":
+            gitops.start(repo, args.topic, kind=args.type)
         elif args.cmd == "ship":
             message = Path(args.file).read_text() if args.file else args.message
             body = Path(args.body_file).read_text() if args.body_file else None
@@ -1302,6 +1304,11 @@ def parser():
     status_p.add_argument(
         "--no-fetch", action="store_true", help="skip `git fetch` (offline, or just fetched)"
     )
+    start_p = gcmd.add_parser(
+        "start", help="fetch, then a new worktree on a new branch from origin/<main>"
+    )
+    start_p.add_argument("topic", help="names the worktree (<repo>-<topic>) and the branch")
+    start_p.add_argument("--type", default="feature", help="branch prefix (default: feature)")
     ship_p = gcmd.add_parser("ship", help="check, commit, push, open or find the PR")
     msg = ship_p.add_mutually_exclusive_group()
     msg.add_argument("-m", "--message", help="commit message")

@@ -1,8 +1,9 @@
 """`lab git`: the git and GitHub chores, one command each, compact output.
 
     status  branch, working tree, open PRs with CI state, Dependabot alerts
+    start   fetch, then a new worktree on a new branch from origin/<main>
     ship    run the repo's check, commit, push, open (or find) the PR
-    land    wait for CI, squash-merge, update main, delete the branch
+    land    wait for CI, squash-merge, update main, delete the branch and its worktree
     tidy    branches and worktrees whose work is merged or abandoned; --apply deletes
     labels  sync the repo's label set from .github/labels.toml; --apply writes
     label   label a PR (or every open one): type from its title, areas from its paths
@@ -92,6 +93,32 @@ class Repo:
 
     def dirty(self):
         return [line for line in self.git("status", "--porcelain").splitlines() if line]
+
+
+# --- start ------------------------------------------------------------------------------
+
+TOPIC = re.compile(r"[a-z0-9][a-z0-9._-]*")
+
+
+def start(repo, topic, kind="feature", out=sys.stdout):
+    """A worktree for one piece of work: `<main checkout>-<topic>` beside the main
+    checkout, on a new branch `<kind>/<topic>` from a freshly fetched origin/<main>.
+    Returns the worktree's path."""
+    if not TOPIC.fullmatch(topic) or not TOPIC.fullmatch(kind):
+        raise GitError(f"{kind}/{topic}: lowercase letters, digits, '.', '_' and '-' only")
+    first = Path(worktrees(repo)[0]["path"])
+    path = first.with_name(f"{first.name}-{topic}")
+    branch = f"{kind}/{topic}"
+    if path.exists():
+        raise GitError(f"{path} exists")
+    if repo.git("branch", "--list", branch):
+        raise GitError(f"branch {branch} exists")
+    main = repo.main_branch()
+    repo.git("fetch", "-q", "origin")
+    repo.git("worktree", "add", "-q", str(path), "-b", branch, "--no-track", f"origin/{main}")
+    base = repo.git("log", "-1", "--format=%h %s", f"origin/{main}")
+    out.write(f"worktree: {path}\nbranch: {branch} from origin/{main} ({base})\n")
+    return path
 
 
 # --- status -----------------------------------------------------------------------------
@@ -471,11 +498,21 @@ def land(repo, pr, wait=True, out=sys.stdout, sleep=time.sleep):
     if repo.branch() == main:
         repo.git("merge", "-q", "--ff-only", f"origin/{main}")
     kept = _worktree_of(repo, head)
+    removed = None
+    if kept and not repo.sh("git", "-C", kept, "status", "--porcelain", check=False):
+        # Landed from another checkout: the branch's worktree has nothing left to lose.
+        try:
+            repo.git("worktree", "remove", kept)
+            removed, kept = kept, None
+        except GitError:
+            pass  # locked, or a submodule: it stays, and the line below says so
     if not kept:
         repo.git("branch", "-D", head, check=False)
     out.write(f"merged #{pr}: {repo.git('log', '-1', '--format=%h %s', f'origin/{main}')}\n")
     where = repo.branch() or f"origin/{main}, detached ({main} is checked out in {held})"
     gone = f"kept {head} (checked out in {kept})" if kept else f"deleted {head}"
+    if removed:
+        gone += f" and its worktree {removed}"
     out.write(f"on {where}; {gone}\n")
     synced = sync_main_checkout(repo, main, out)
     merged = repo.gh_json("pr", "view", str(pr), "--json", "mergeCommit") or {}

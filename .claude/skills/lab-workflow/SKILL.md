@@ -59,9 +59,12 @@ audience: [auto]
    PR body says `Closes #<n>`. Dropping the work unmerged: put the label back to
    `state: idea` and comment why, so the claim does not outlive the branch.
 9. Another session may hold the main checkout (`git -C ~/light-labs branch --show-current`
-   is not `main`, or has changes). Work in a worktree: `git worktree add -b
-   feature/<topic> ../light-labs-<topic> origin/main` (or, for a claimed issue, the
-   branch from rule 8).
+   is not `main`, or has changes). Work in a worktree: `lab git start <topic>`, one call, not
+   `git fetch`/`worktree add`/`branch`/`status`: it fetches and makes
+   `../light-labs-<topic>` on `feature/<topic>` from origin/main (`--type fix` for
+   `fix/<topic>`); for a claimed issue, use the branch from rule 8. `lab git land <n>`
+   run from the main checkout removes that worktree with the branch when it has no
+   uncommitted changes.
 10. Never commit `.env`, `var/`, or any `memory.md`; they hold deployment details about
    other people's systems. `scripts/gitleaks.sh` and push protection are the backstop,
    not the plan.

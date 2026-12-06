@@ -20,8 +20,8 @@ CREATE TABLE marts.mart_autonomy_status AS SELECT * FROM (VALUES
 ) t(robot, kind, decision_count, window_size, unedited_rate, rejected_count,
     escalated_count, is_ready_to_skip_approval);
 CREATE TABLE marts.mart_claude_task_weekly AS SELECT * FROM (VALUES
-    (DATE '2026-11-23', TRUE, 100, 2000.0), (DATE '2026-11-23', FALSE, 300, 6000.0)
-) t(week_start, is_deterministic, call_count, output_tokens);
+    (DATE '2026-11-23', 'git', TRUE, 100, 2000.0), (DATE '2026-11-23', 'edit', FALSE, 300, 6000.0)
+) t(week_start, task_type, is_deterministic, call_count, output_tokens);
 CREATE TABLE marts.mart_run_health AS SELECT * FROM (VALUES
     ('mail-keep', TIMESTAMP '2026-10-26 14:03:00', 'completed', 588, 588, 12.4)
 ) t(stage, started_at, outcome, done_samples, total_samples, duration_minutes);
@@ -48,6 +48,7 @@ class ScoreboardTest(unittest.TestCase):
         self.assertIn("| dbt\\|model | proto (qwen2.5-coder:7b) | 0.48 |", text)
         self.assertIn("| rush | comment | 30 of 30 | 73% | 0 | 22 | no |", text)
         self.assertIn("| Nov 23 | 400 | 25% | 8,000 | 25% |", text)
+        self.assertIn("| Nov 23 | 25% | 0% | 0% | 0% | 0% | 0% |", text)
         self.assertIn("| mail-keep | Oct 26 | completed | 588/588 | 12 |", text)
         self.assertIn("Last fight Oct 26, ", text)
 
