@@ -7,6 +7,7 @@ from unittest import mock
 
 from light_labs.core import heavy
 
+_CATCH_UP = heavy.catch_up
 COOL = {"thermal": "nominal", "battery_c": 33.0, "speed_limit": 100, "load_1": 2.0, "cores": 10,
         "pressure": "normal", "swap_mb": 100.0}  # fmt: skip
 
@@ -91,6 +92,41 @@ class LockTest(unittest.TestCase):
             heavy.acquire("roll-keep", self.lock)
         heavy.release(self.lock)
         self.assertIsNone(heavy.holder(self.lock))
+
+    def test_a_job_that_stood_down_is_started_when_the_heavy_job_ends(self):
+        self.assertIsNone(heavy.defer("rush", self.lock))  # lock free: run now
+        self.assertEqual(heavy.waiting(self.lock), [])
+        started = []
+        with (
+            mock.patch.dict(os.environ, {"CI": ""}),
+            mock.patch.object(heavy, "busy_processes", return_value=[]),
+            mock.patch.object(heavy.workhours, "working", return_value=False),
+            mock.patch.object(heavy, "catch_up", lambda lock: _CATCH_UP(lock, started.append)),
+            heavy.job("fight", read=lambda: COOL, lock=self.lock),
+        ):
+            self.assertEqual(heavy.defer("rush", self.lock)["job"], "fight")
+            heavy.defer("rush", self.lock)
+            heavy.defer("workouts", self.lock)
+            self.assertEqual(started, [])
+        self.assertEqual(started, ["rush", "workouts"])
+        self.assertEqual(heavy.waiting(self.lock), [])
+
+    def test_a_note_left_by_a_job_that_died_is_cleared_by_the_next_run(self):
+        self.lock.write_text(json.dumps({"job": "fight", "pid": os.getpid(), "started_at": "x"}))
+        heavy.defer("rush", self.lock)
+        self.lock.unlink()  # the heavy job was killed: nothing started rush
+        self.assertIsNone(heavy.defer("rush", self.lock))
+        self.assertEqual(heavy.waiting(self.lock), [])
+
+    def test_a_job_that_cannot_be_started_does_not_fail_the_heavy_job(self):
+        self.lock.write_text(json.dumps({"job": "fight", "pid": os.getpid(), "started_at": "x"}))
+        heavy.defer("rush", self.lock)
+
+        def broken(label):
+            raise OSError("launchctl missing")
+
+        self.assertEqual(heavy.catch_up(self.lock, start=broken), [])
+        self.assertEqual(heavy.waiting(self.lock), [])
 
     def test_a_dead_holder_is_stale(self):
         self.lock.write_text(json.dumps({"job": "fight", "pid": 2**22 + 1, "started_at": "x"}))

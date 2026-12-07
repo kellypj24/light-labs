@@ -69,6 +69,8 @@ WAKE_MINUTES = int(os.environ.get("RUSH_WAKE_MINUTES") or 0)
 # Minutes past the slot the tick runs at: off the hour, where meetings start. Keep it equal
 # to the Minute in ops/com.pjkelly.light-labs.rush.plist.
 TICK_MINUTE = int(os.environ.get("RUSH_TICK_MINUTE") or 7)
+# The tick's launchd job (ops/): what a heavy job starts when a tick stood down for it.
+LAUNCHD_LABEL = "com.pjkelly.light-labs.rush"
 
 # Escalations: Auto writes the real draft with this brain (PJ approves it); empty = off.
 AUTO_BRAIN = os.environ.get("RUSH_AUTO_BRAIN", "claude:sonnet")

@@ -30,6 +30,12 @@ holds them for a day), and message contents pass through Telegram's servers.
 away to catch up. Both take job names (`rush`, `rush-remote`, `workouts`, `dagster`, `hermes`,
 `radar`) or `all` (`scripts/bots.sh`); `just bots` shows which are running.
 
+A heavy job (`lab heavy run`: a fight, `just check`, a replay) pauses the tick by itself.
+A tick that finds the heavy lock held schedules the next wake, journals `tick deferred`
+and stops before anything loads a model; the heavy job starts it once when it ends
+(`launchctl kickstart`), however many ticks were missed. `lab heavy status` names the jobs
+waiting. Only Rush's tick stands down this way.
+
 ## Setup
 
 1. `.env` (git-ignored):
