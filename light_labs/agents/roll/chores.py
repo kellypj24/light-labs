@@ -17,6 +17,7 @@ training data for a dependabot-merge stage; when Roll earns that weapon, big bro
 stops being called for the tiers she has earned.
 """
 
+import hashlib
 import json
 import re
 import subprocess
@@ -138,6 +139,19 @@ WITH_TOOLS = """
 You have Read, Grep and Glob in the repo. Before you answer, look at how the repo uses the
 package and what CI runs for it. ESCALATE only when that still leaves it open."""
 
+# The version of what big brother reads: BIG_BROTHER, the two notes on tools, and `state`.
+# His verdict is the label, so a change here changes what a label means. Bump it with any
+# change to that text; every rung records the number it answered under.
+REVIEW = 4
+# (version, in force from, commit): records from before the number was written get theirs
+# from `created` (`review_of`). The text of an old version is in git at its commit.
+REVIEWS = (
+    (1, "2026-10-21T18:45:52", "78e23e6"),  # one model, MERGE or HOLD
+    (2, "2026-11-14T14:53:31", "3440709"),  # the ladder and ESCALATE
+    (3, "2026-11-15T02:20:05", "b5f3f82"),  # cut-off notes and deps-dev are routine; tools
+    (4, "2026-12-07T01:22:34", "fafb9e8"),  # a grouped PR lists its packages
+)
+
 _VERDICT = re.compile(r"^[\W_]*(MERGE|HOLD|ESCALATE)\b[\W_]*(.*)$", re.IGNORECASE)
 
 
@@ -251,6 +265,48 @@ def roll_state(f):
     return f"{GUIDE}{state(f)}\n\nWhat code found in the repo:\n{block}"
 
 
+# Fixed PRs the prompt hashes render, one with a package and one grouped: `state`, `bump`
+# and `roll_state` are part of what is read, so a change to them changes the hash.
+_SAMPLE = {
+    "number": 1, "title": "chore(deps): Bump example from 1.0.0 to 1.1.0 in /app",
+    "package": "example", "from": "1.0.0", "to": "1.1.0", "jump": "minor", "tier": "minor",
+    "directory": "/app", "files": ["app/uv.lock"], "checks": "pass",
+    "mergeable": "MERGEABLE", "body": "Bumps example.", "group": [],
+    "evidence": ["a line code found"],
+}  # fmt: skip
+_SAMPLE_GROUP = _SAMPLE | {
+    "title": "chore(deps): Bump the minor-and-patch group in /app with 2 updates",
+    "package": None, "from": None, "to": None,
+    "group": [["one", "1.0.0", "1.0.1"], ["two", "2.0.0", "2.1.0"]],
+}  # fmt: skip
+
+
+def _digest(*parts):
+    return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()[:12]
+
+
+def answer_prompt():
+    """Hash of what Roll reads at this ANSWER: the question, her rules and how a PR is
+    laid out for her. Recorded with her answer; tests pin it to the number, so the text
+    cannot change under an unchanged ANSWER. The repo lines themselves are evidence.py's
+    and are not in the hash."""
+    return _digest(QUESTION, roll_state(_SAMPLE), roll_state(_SAMPLE_GROUP))
+
+
+def review_prompt():
+    """Hash of what big brother reads at this REVIEW, pinned to the number the same way."""
+    return _digest(BIG_BROTHER, NO_TOOLS, WITH_TOOLS, state(_SAMPLE), state(_SAMPLE_GROUP))
+
+
+def review_of(item):
+    """The REVIEW a record's verdict was made under: the number on it, or for a record
+    from before the number was written, the version in force when it was created."""
+    recorded = (item.get("big_brother") or {}).get("review")
+    if recorded:
+        return recorded
+    return max((n for n, since, _ in REVIEWS if since <= item["created"][:19]), default=1)
+
+
 def veto(f):
     """Why code turns a yes into a no, or None. Facts the evidence already holds and a
     one-token answer does not weigh: both were holds she said yes to with the line in
@@ -271,7 +327,7 @@ def answer(brain, f):
     spec = f"ollama:{model}" if model and hasattr(brain, "choose") else model
     why = veto(f)
     return {"choice": a.choice, "p_yes": round(a.p(), 3), "p_raw": round(a.raw["yes"], 3),
-            "brain": spec, "answer": ANSWER,
+            "brain": spec, "answer": ANSWER, "prompt": answer_prompt(),
             "harness": HARNESS, "veto": why, "final": "no" if why else a.choice}  # fmt: skip
 
 
@@ -399,7 +455,14 @@ class Chores:
             f["title"],
             escalate=question or False,
             roll=roll,
-            big_brother={"model": model, "verdict": call, "why": why, "critique": critique},
+            big_brother={
+                "model": model,
+                "verdict": call,
+                "why": why,
+                "critique": critique,
+                "review": REVIEW,
+                "prompt": review_prompt(),
+            },
             ladder=rungs,
             # Everything she read, the notes included: a fixture made from this record is
             # her input, not a refetch (Dependabot rewrites a PR's body on a rebase).
@@ -419,30 +482,7 @@ class Chores:
         return f["number"], "hold", self._note(f, roll, rungs, question, why)
 
     def climb(self, f, told):
-        """Ask the ladder from the bottom; return every rung asked, the last one deciding.
-        A rung settles the PR with a MERGE at or above the tier's floor, a MERGE that
-        confirms the MERGE of the rung below, or a HOLD from any rung but the bottom (a
-        HOLD costs PJ's time, so the cheapest model's is checked once). Anything else, a
-        failed call included, goes up. Rungs don't see each other's answers."""
-        floor = min(FLOOR[f["tier"]], len(self.ladder) - 1)
-        rungs = []
-        for i, model in enumerate(self.ladder):
-            brain = self.big_brother(model)
-            try:
-                system = BIG_BROTHER + (WITH_TOOLS if getattr(brain, "tools", "") else NO_TOOLS)
-                call, question, why, critique = verdict(brain.think(system, told))
-            except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
-                call, question, why, critique = "ESCALATE", FAILED, str(e)[:300], ""
-            last = getattr(brain, "last", None) or {}
-            confirmed = bool(rungs) and rungs[-1]["verdict"] == "MERGE"
-            rungs.append({
-                "model": model, "verdict": call, "question": question, "why": why,
-                "critique": critique, "latency_s": last.get("latency_s"),
-                "cost_usd": last.get("cost_usd"),
-            })  # fmt: skip
-            if (call == "MERGE" and (i >= floor or confirmed)) or (call == "HOLD" and i):
-                break
-        return rungs
+        return climb(f, told, self.ladder, self.big_brother)
 
     def cleared(self, f):
         """True when the hold on this PR at this head was code's (CI red, not mergeable,
@@ -533,6 +573,33 @@ class Chores:
                 self.store.resolve(item["id"], "sent", reason=f"merged by {who}")
             else:
                 self.store.resolve(item["id"], "rejected", reason="closed")
+
+
+def climb(f, told, ladder, big_brother):
+    """Ask the ladder from the bottom; return every rung asked, the last one deciding.
+    A rung settles the PR with a MERGE at or above the tier's floor, a MERGE that
+    confirms the MERGE of the rung below, or a HOLD from any rung but the bottom (a
+    HOLD costs PJ's time, so the cheapest model's is checked once). Anything else, a
+    failed call included, goes up. Rungs don't see each other's answers."""
+    floor = min(FLOOR[f["tier"]], len(ladder) - 1)
+    rungs = []
+    for i, model in enumerate(ladder):
+        brain = big_brother(model)
+        try:
+            system = BIG_BROTHER + (WITH_TOOLS if getattr(brain, "tools", "") else NO_TOOLS)
+            call, question, why, critique = verdict(brain.think(system, told))
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            call, question, why, critique = "ESCALATE", FAILED, str(e)[:300], ""
+        last = getattr(brain, "last", None) or {}
+        confirmed = bool(rungs) and rungs[-1]["verdict"] == "MERGE"
+        rungs.append({
+            "model": model, "verdict": call, "question": question, "why": why,
+            "critique": critique, "review": REVIEW, "latency_s": last.get("latency_s"),
+            "cost_usd": last.get("cost_usd"),
+        })  # fmt: skip
+        if (call == "MERGE" and (i >= floor or confirmed)) or (call == "HOLD" and i):
+            break
+    return rungs
 
 
 def _path(rungs):
@@ -649,14 +716,16 @@ def fixture_id(repo, number):
     return re.sub(r"\W+", "_", f"{repo.split('/')[-1]}_{number}").lower()
 
 
-def fixtures(store, pr_view, known=(), found=None):
+def fixtures(store, pr_view, known=(), found=None, relabels=None):
     """Fixtures for evals/stages/dependabot-merge.yaml from the record, one per PR (its
     latest review with a label), skipping ids in `known`. Dependabot PRs in PJ's public
     repos are public, so the PR itself is the fixture; `pr_view(repo, number)` fetches
     what the record leaves out (`body`, `statusCheckRollup`). The evidence lines are the
     record's when the run that decided the PR gathered them, and so are the notes; for
     older records the notes are refetched and `found(repo, facts)` (evidence.findings)
-    reads the repo as it is today."""
+    reads the repo as it is today. `review` is the REVIEW the label was made under.
+    `relabels` ({id: an earlier fixture}) carries a relabel over a rebuild, unless the
+    record has a review newer than it."""
     latest = {}
     for item in reviews(store):
         if outcome(item):
@@ -678,11 +747,52 @@ def fixtures(store, pr_view, known=(), found=None):
             inp.setdefault("group", [] if f.get("package") else evidence.group(pr.get("body")))
             read = found(repo, inp) if found else {"lines": evidence.ci(inp), "unrun": None}
             inp["evidence"], inp["unrun"] = read["lines"], read["unrun"]
-        out.append({
-            "id": fid, "category": f["tier"], "source": source, "reviewed": item["created"][:10],
+        fx = {
+            "id": fid, "repo": repo, "category": f["tier"], "source": source,
+            "reviewed": item["created"][:10], "review": review_of(item),
             "input": inp, "expect": {"label": label},
-        })  # fmt: skip
+        }  # fmt: skip
+        old = (relabels or {}).get(fid)
+        if old and old.get("relabel") and old["relabel"]["date"] >= fx["reviewed"]:
+            fx = relabelled(fx, old["relabel"])
+        out.append(fx)
     return out
+
+
+def relabelled(fx, relabel):
+    """`fx` with `relabel` as its label. The label it had moves to `original` and is
+    kept: the fixture's `source`, `reviewed`, `review` and `expect` describe the label
+    the stage scores, `original` the one a relabel replaced."""
+    first = fx.get("original") or {
+        "label": fx["expect"]["label"], "source": fx["source"],
+        "reviewed": fx["reviewed"], "review": fx.get("review"),
+    }  # fmt: skip
+    return fx | {
+        "source": "relabel", "reviewed": relabel["date"], "review": relabel["review"],
+        "expect": {"label": relabel["label"]}, "original": first, "relabel": relabel,
+    }  # fmt: skip
+
+
+def relabel(fx, big_brother, ladder=LADDER, today=None, repo_at=None):
+    """`fx` labelled again by the ladder at the current REVIEW, read as a live review
+    reads a PR: the fixture's own text, and for the rungs with tools the repo as it is
+    today (`repo_at`, its commit), not as it was at the first review. Big brother is not
+    told Roll's answer. PJ's own labels are not relabelled. Raises RuntimeError when
+    Claude could not be reached."""
+    if fx["source"] == "pj":
+        raise ValueError(f"{fx['id']}: the label is PJ's")
+    f = fx["input"]
+    rungs = climb(f, f"{state(f)}\n\nRoll answered: (no answer).", ladder, big_brother)
+    last = rungs[-1]
+    if last["verdict"] == "ESCALATE" and last["question"] == FAILED:
+        raise RuntimeError(f"{fx['id']}: {FAILED}: {last['why']}")
+    return relabelled(fx, {
+        "label": "merge" if last["verdict"] == "MERGE" else "hold",
+        "verdict": last["verdict"], "question": last["question"], "why": last["why"],
+        "model": last["model"], "ladder": _path(rungs), "review": REVIEW,
+        "prompt": review_prompt(), "date": today or datetime.now(UTC).date().isoformat(),
+        "repo_at": repo_at,
+    })  # fmt: skip
 
 
 def repos(spec):

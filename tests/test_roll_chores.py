@@ -132,8 +132,13 @@ class ChoresTest(unittest.TestCase):
         self.assertEqual(
             item["roll"],
             {"choice": "yes", "p_yes": 0.9, "p_raw": 0.9, "brain": None, "answer": chores.ANSWER,
-             "harness": chores.HARNESS, "veto": None, "final": "yes"},
+             "prompt": chores.answer_prompt(), "harness": chores.HARNESS, "veto": None,
+             "final": "yes"},
         )  # fmt: skip
+        # The version of big brother's prompt is on the verdict and on every rung.
+        self.assertEqual(item["big_brother"]["review"], chores.REVIEW)
+        self.assertEqual(item["big_brother"]["prompt"], chores.review_prompt())
+        self.assertEqual([r["review"] for r in item["ladder"]], [chores.REVIEW])
         # Everything she read is on the record: the notes and what code found.
         self.assertEqual(item["facts"]["body"], "Bumps x.")
         self.assertEqual((item["facts"]["evidence"], item["facts"]["unrun"]), ([], None))
@@ -255,6 +260,57 @@ class ChoresTest(unittest.TestCase):
         self.assertEqual(made[1]["input"]["head"], "new10")
         self.assertEqual(made[0]["reviewed"], made[0]["reviewed"][:10])
         self.assertEqual(chores.fixtures(self.store, bodies.get, known={"de_9", "de_10"}), [])
+
+    def test_a_prompt_cannot_change_under_its_version_number(self):
+        # Changed GUIDE, QUESTION, roll_state, BIG_BROTHER, the tools notes, state or bump?
+        # Bump ANSWER (Roll's) or REVIEW (big brother's), add REVIEW's row to REVIEWS, and
+        # pin the new hash here. Old pins stay: records carry the number and the hash.
+        answers = {2: "1fa4bb5d63b3"}
+        reviews = {4: "2abf9141b356"}
+        self.assertEqual(chores.answer_prompt(), answers.get(chores.ANSWER))
+        self.assertEqual(chores.review_prompt(), reviews.get(chores.REVIEW))
+        self.assertEqual(chores.REVIEWS[-1][0], chores.REVIEW)
+
+    def test_an_old_record_gets_its_review_from_its_date(self):
+        at = lambda created: chores.review_of({"created": created, "big_brother": {}})
+        self.assertEqual(at("2026-10-21T19:00:00+00:00"), 1)
+        self.assertEqual(at("2026-11-08T15:00:00+00:00"), 1)
+        self.assertEqual(at("2026-11-15T02:24:12+00:00"), 3)
+        self.assertEqual(at("2026-12-07T02:00:00+00:00"), 4)
+        self.assertEqual(
+            chores.review_of({"created": "2026-10-21", "big_brother": {"review": 9}}), 9
+        )
+
+    def test_a_relabel_keeps_the_label_it_replaces(self):
+        held = "HOLD: ok?\nwhy: unsure\nroll: wrong"
+        self.chores(FakeRepo([pr(9, "Bump b from 1.0.0 to 1.0.1 in /t")]), raw=held).run()
+        (fx,) = chores.fixtures(self.store, mock.Mock(side_effect=AssertionError))
+        self.assertEqual((fx["repo"], fx["review"]), ("pj/de", chores.REVIEW))
+        brother = Brother(MERGE)
+        new = chores.relabel(fx, brother, today="2026-12-07", repo_at="abc1234")
+        self.assertEqual(brother.models, ["haiku"])
+        self.assertEqual((new["expect"], new["source"]), ({"label": "merge"}, "relabel"))
+        self.assertEqual((new["reviewed"], new["review"]), ("2026-12-07", chores.REVIEW))
+        self.assertEqual(
+            new["original"],
+            {"label": "hold", "source": "claude", "reviewed": fx["reviewed"], "review": chores.REVIEW},
+        )  # fmt: skip
+        self.assertEqual(
+            {k: new["relabel"][k] for k in ("label", "model", "ladder", "repo_at", "prompt")},
+            {"label": "merge", "model": "haiku", "ladder": "haiku", "repo_at": "abc1234",
+             "prompt": chores.review_prompt()},
+        )  # fmt: skip
+        self.assertEqual(new["input"], fx["input"])
+        # Labelled a second time, `original` is still the first label.
+        again = chores.relabel(new, Brother(held), today="2026-12-08")
+        self.assertEqual((again["expect"]["label"], again["original"]), ("hold", new["original"]))
+        # A rebuild from the record carries the relabel over.
+        (rebuilt,) = chores.fixtures(self.store, None, relabels={new["id"]: new})
+        self.assertEqual(rebuilt, new)
+        with self.assertRaises(RuntimeError):
+            chores.relabel(fx, Brother(RuntimeError("claude -p failed")))
+        with self.assertRaises(ValueError):
+            chores.relabel(fx | {"source": "pj"}, Brother(MERGE))
 
     def test_code_holds_make_no_fixture(self):
         self.chores(FakeRepo([pr(9, "Bump b from 1.0 to 1.1", checks=RED)])).run()
