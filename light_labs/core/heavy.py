@@ -33,6 +33,9 @@ from light_labs.core import workhours
 # Machine-wide, not per checkout: worktrees each have their own var/.
 LOCK = Path(os.environ.get("LAB_HEAVY_LOCK", Path.home() / ".cache" / "light-labs" / "heavy.lock"))
 HISTORY_NAME = "history.jsonl"
+# launchd jobs that found the lock held and stood down; the heavy job starts each once
+# when it ends (`defer`, `catch_up`).
+DEFERRED_NAME = "deferred.json"
 
 BATTERY_MAX_C = 40.0
 SWAP_GROWTH_MB = 2048
@@ -255,6 +258,74 @@ def release(lock=None):
         lock.unlink(missing_ok=True)
 
 
+# --- scheduled jobs that stand down for a heavy job
+
+
+def _deferred(lock=None):
+    path = (lock or LOCK).with_name(DEFERRED_NAME)
+    try:
+        return path, json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return path, {}
+
+
+def _write_deferred(path, labels):
+    if not labels:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(labels))
+    tmp.replace(path)
+
+
+def defer(label, lock=None):
+    """Called by a scheduled job (launchd `label`) at its start. The lock's record when a
+    heavy job holds it: the caller stands down, and that job starts it once when it ends
+    (`catch_up`), however many of its runs were missed. None when the lock is free: the
+    caller runs now, and any note of an earlier stand-down is cleared (the heavy job that
+    should have started it died before it could)."""
+    path, labels = _deferred(lock)
+    held = holder(lock)
+    if held:
+        labels.setdefault(label, datetime.now(UTC).isoformat())
+        _write_deferred(path, labels)
+        held = holder(lock)  # it may have ended between the look and the note
+    if not held and label in labels:
+        labels.pop(label)
+        _write_deferred(path, labels)
+    return held
+
+
+def waiting(lock=None):
+    """Labels of the jobs standing down for the current heavy job."""
+    return sorted(_deferred(lock)[1])
+
+
+def _kickstart(label):
+    subprocess.run(
+        ["launchctl", "kickstart", f"gui/{os.getuid()}/{label}"],
+        capture_output=True, timeout=30, check=False,
+    )  # fmt: skip
+
+
+def catch_up(lock=None, start=_kickstart):
+    """Start each job that stood down for the heavy job that just ended, once; returns
+    their labels. Never raises: a job that could not be started runs at its next
+    scheduled time anyway."""
+    started = []
+    try:
+        path, labels = _deferred(lock)
+        _write_deferred(path, {})
+        for label in labels:
+            start(label)
+            started.append(label)
+            print(f"heavy: started {label}, which waited for this job", flush=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"heavy: could not start a waiting job: {e}", flush=True)
+    return started
+
+
 def history_path(lock=None):
     return (lock or LOCK).with_name(HISTORY_NAME)
 
@@ -377,6 +448,7 @@ def job(name, force="", on_stop=None, read=reading, lock=None, every=WATCH_EVERY
         done.set()
         record_end(rec, outcome, guard.paused_s, lock)
         release(lock)
+        catch_up(lock)
 
 
 WAIT_EVERY = 15  # seconds between tries while a job waits its turn

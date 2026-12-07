@@ -20,7 +20,10 @@ _Updated 2026-12-06._
   Deploys); data stays in the checkout's `var/`. `lab git land` deploys each merge once
   main's CI is green on it; `lab deploy lab --rollback` goes back one release.
 - Ollama's server runs under launchd (`com.pjkelly.light-labs.ollama`, `just
-  ollama-install`), so the local models are back after a reboot; Ollama.app stays closed
+  ollama-install`), so the local models are back after a reboot. Its plist sets
+  `LLAMA_ARG_CACHE_RAM=0` (installed 2026-12-06): llama-server's prompt cache kept about
+  330 MB per distinct prompt, up to 8 GB, and the heavy guard stopped every replay of the
+  `dependabot-merge` stage on swap growth within ten fixtures. Ollama.app stays closed
   (both bind :11434) and is opened only to take an update, then `just ollama-install`
   again. Log: `var/ollama/serve.log`.
 - Rush (DLN-100) live under launchd: hourly tick, board and mail triage, Telegram and the
@@ -82,7 +85,8 @@ _Updated 2026-12-06._
   comment text and skips Rush's muted threads.
 - Heavy jobs (`just eval`, `lab roll keep`, `just check`) hold
   `~/.cache/light-labs/heavy.lock`, refuse a busy machine and stop on critical heat or
-  memory; Dagster's sensors skip while it is held. `just check` waits up to 20 minutes
+  memory; Dagster's sensors skip while it is held. Rush's tick stands down while it is
+  held and the heavy job starts it once when it ends (docs/rush-phone.md, Pausing). `just check` waits up to 20 minutes
   for the lock or a busy machine before refusing (`lab heavy run --wait`); the others
   refuse at once. A container VM blocks only above 50% CPU, so an idle Docker Desktop
   doesn't. `lab heavy status` before starting one;

@@ -16,6 +16,10 @@
   <key>EnvironmentVariables</key>
   <dict>
     <key>OLLAMA_HOST</key><string>127.0.0.1:11434</string>
+    <!-- llama-server keeps each distinct prompt's state in RAM, up to 8 GB (about 330 MB
+         per 1,800-token prompt). On 16 GB beside a 10 GB model that is swap on every
+         request; the robots' prompts are one-shot and never reuse it. -->
+    <key>LLAMA_ARG_CACHE_RAM</key><string>0</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

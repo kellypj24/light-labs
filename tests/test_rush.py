@@ -626,6 +626,7 @@ class BoardOffTest(unittest.TestCase):
 
         from light_labs import cli
         from light_labs.agents.rush import phone
+        from light_labs.core import heavy
         from light_labs.core.store import Store
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -634,10 +635,11 @@ class BoardOffTest(unittest.TestCase):
             rush = SimpleNamespace(
                 BOARD=False, WAKE_MINUTES=0, TELEGRAM_CHAT="", NOTIFY_TO="+1", REMOTE_URL="",
                 QUIET_HOURS="", PING_UNTIL="2999-01-01T00:00", GITHUB=False,
-                MAIL_ACCOUNTS=["a@example.com"],
+                MAIL_ACCOUNTS=["a@example.com"], LAUNCHD_LABEL="rush.test",
             )  # fmt: skip
             sent = []
             with (
+                mock.patch.object(heavy, "LOCK", Path(tmp) / "heavy.lock"),  # not the real one
                 mock.patch.object(cli, "Client", side_effect=AssertionError("edge touched")),
                 mock.patch.object(cli, "_tick", side_effect=AssertionError("board read")),
                 mock.patch.object(phone, "imessage", lambda to, text: sent.append(text)),
@@ -648,6 +650,37 @@ class BoardOffTest(unittest.TestCase):
             mail.assert_called_once()
             self.assertIn("updated_at", store.load())
             self.assertIn("tick: board off", (Path(tmp) / "journal.md").read_text())
+
+    def test_a_tick_during_a_heavy_job_stands_down_and_runs_once_when_it_ends(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from light_labs import cli
+        from light_labs.core import heavy
+        from light_labs.core.store import Store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store, lock = Store(Path(tmp) / "rush"), Path(tmp) / "heavy.lock"
+            rush = SimpleNamespace(WAKE_MINUTES=0, LAUNCHD_LABEL="rush.test")
+            nothing = AssertionError("the tick ran")
+            with (
+                mock.patch.object(heavy, "LOCK", lock),
+                mock.patch.object(cli, "_training", side_effect=nothing),
+                mock.patch.object(cli, "_mail", side_effect=nothing),
+            ):
+                heavy.acquire("fight", lock)
+                cli.rush_tick(SimpleNamespace(backfill=False), store, rush)
+                cli.rush_tick(SimpleNamespace(backfill=False), store, rush)  # the next hour
+                self.assertEqual(heavy.waiting(lock), ["rush.test"])
+                heavy.release(lock)
+                started = []
+                self.assertEqual(heavy.catch_up(lock, start=started.append), ["rush.test"])
+                self.assertEqual(started, ["rush.test"])  # once, for two missed ticks
+                self.assertEqual(heavy.waiting(lock), [])
+            journal = (Path(tmp) / "rush" / "journal.md").read_text()
+            self.assertEqual(journal.count("tick deferred: fight holds the heavy lock"), 2)
 
     def test_brief_has_no_board_section(self):
         from unittest import mock

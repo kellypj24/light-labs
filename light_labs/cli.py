@@ -78,6 +78,8 @@ def cmd_heavy(args):
         held = heavy.holder()
         print(f"lock: {held['job']} (pid {held['pid']}, since {held['started_at']})"
               if held else "lock: free")  # fmt: skip
+        if waiting := heavy.waiting():
+            print(f"waiting for it to end: {', '.join(waiting)}")
         r = heavy.reading()
         print("machine: " + ", ".join(f"{k}={v}" for k, v in r.items()))
         procs, idle = heavy.processes()
@@ -334,11 +336,17 @@ def queue_status(args):
 
 def rush_tick(args, store, rush):
     from light_labs.agents.rush import phone
+    from light_labs.core import heavy
 
     if rush.WAKE_MINUTES:  # first, so a failed tick still wakes the Mac for the next one
         ok, detail = phone.schedule_wake(rush.WAKE_MINUTES, offset=rush.TICK_MINUTE)
         if not ok:
             store.journal(f"could not schedule the next wake: {detail}")
+    # After the wake, before anything loads a model: a tick on top of a fight or a check
+    # puts two models in memory. The heavy job starts this tick once when it ends.
+    if held := heavy.defer(rush.LAUNCHD_LABEL):
+        store.journal(f"tick deferred: {held['job']} holds the heavy lock; runs when it ends")
+        return
     _training(store, rush)  # before the board: an unreachable edge must not hold the plan
     _radar(store, rush)
     client = Client() if rush.BOARD else None
