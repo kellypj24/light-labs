@@ -2,12 +2,17 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from light_labs.agents.roll import chores
 from light_labs.core.store import Store
 
 GREEN = [{"status": "COMPLETED", "conclusion": "SUCCESS"}]
 RED = [{"status": "COMPLETED", "conclusion": "FAILURE"}]
+GREEN_NAMED = [
+    {"name": "test-t", "workflowName": "CI", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    {"name": "test-u", "workflowName": "CI", "status": "COMPLETED", "conclusion": "SKIPPED"},
+]
 
 
 def pr(number, title, files=("orchestration/airflow/uv.lock",), checks=GREEN, head=None):
@@ -76,6 +81,7 @@ class Roll:
 
 
 MERGE = "MERGE\nwhy: patch release, lock file only\nroll: right"
+WHO = f"unrecorded #{chores.ANSWER}"  # the fake Roll names no model
 
 
 class ChoresTest(unittest.TestCase):
@@ -123,7 +129,14 @@ class ChoresTest(unittest.TestCase):
         self.assertIn("--match-head-commit", merge)
         self.assertEqual(merge[merge.index("--match-head-commit") + 1], "sha7")
         (item,) = [json.loads(p.read_text()) for p in self.store.root.glob("queue/sent/*.json")]
-        self.assertEqual(item["roll"], {"choice": "yes", "p_yes": 0.9, "p_raw": 0.9, "brain": None})
+        self.assertEqual(
+            item["roll"],
+            {"choice": "yes", "p_yes": 0.9, "p_raw": 0.9, "brain": None, "answer": chores.ANSWER,
+             "harness": chores.HARNESS, "veto": None, "final": "yes"},
+        )  # fmt: skip
+        # Everything she read is on the record: the notes and what code found.
+        self.assertEqual(item["facts"]["body"], "Bumps x.")
+        self.assertEqual((item["facts"]["evidence"], item["facts"]["unrun"]), ([], None))
         self.assertEqual(item["big_brother"]["model"], "haiku")
         self.assertEqual(item["reason"], "merged by roll")
         self.assertNotIn("--admin", merge)
@@ -187,7 +200,7 @@ class ChoresTest(unittest.TestCase):
         repo.states[9] = {"state": "MERGED", "headRefOid": "sha9", "mergedBy": {"login": "pj"}}
         repo.prs = []
         self.chores(repo).run()
-        self.assertEqual(chores.scorecard(self.store)["minor"], {
+        self.assertEqual(chores.scorecard(self.store)[WHO]["minor"], {
             "n": 1, "agree": 0, "false_yes": 1, "overruled": 1,
             "calls": 2, "settled": {"sonnet": 1}})  # fmt: skip
 
@@ -211,7 +224,7 @@ class ChoresTest(unittest.TestCase):
                            big_brother={"model": "opus", "verdict": "HOLD", "why": "fine"})  # fmt: skip
         self.chores(FakeRepo([capped]), apply=False).run()
         self.assertEqual(self.store.pending(), [])
-        self.assertEqual(chores.fixtures(self.store, lambda r, n: ""), [])
+        self.assertEqual(chores.fixtures(self.store, lambda r, n: {}), [])
 
     def test_fixtures_label_by_pj_over_claude_one_per_pr(self):
         held = "HOLD: ok?\nwhy: unsure\nroll: wrong"
@@ -220,19 +233,32 @@ class ChoresTest(unittest.TestCase):
         repo.prs = [pr(10, "Bump c from 2.0 to 2.0.1", head="new10")]  # rebased: decided again
         repo.states[9] = {"state": "MERGED", "mergedBy": {"login": "pj"}}
         self.chores(repo, raw=MERGE).run()
-        bodies = {9: "notes 9", 10: "notes 10\nDependabot will resolve any conflicts"}
-        made = chores.fixtures(self.store, lambda repo, n: bodies[n])
+        bodies = {9: {"body": "notes 9", "statusCheckRollup": GREEN_NAMED},
+                  10: {"body": "notes 10\nDependabot will resolve any conflicts"}}  # fmt: skip
+        refetch = AssertionError("a record with its notes is not refetched")
+        made = chores.fixtures(self.store, mock.Mock(side_effect=refetch))
         self.assertEqual(
             [(f["id"], f["expect"]["label"], f["source"]) for f in made],
             [("de_9", "merge", "pj"), ("de_10", "merge", "claude")],
         )
+        self.assertEqual(made[1]["input"]["body"], "Bumps x.")  # what she read, as recorded
+        for path in self.store.root.glob("queue/*/*.json"):  # records from before 2026-12-06
+            old = json.loads(path.read_text())
+            for key in ("body", "evidence", "unrun", "jobs", "group"):
+                old["facts"].pop(key)
+            path.write_text(json.dumps(old))
+        made = chores.fixtures(self.store, lambda repo, n: bodies[n])
         self.assertEqual(made[1]["input"]["body"], "notes 10")
+        self.assertEqual(made[0]["input"]["jobs"]["passed"], ["test-t"])
+        self.assertEqual(made[0]["input"]["evidence"], ["CI jobs that ran and passed: test-t.",
+                                                        "CI jobs skipped: test-u."])  # fmt: skip
         self.assertEqual(made[1]["input"]["head"], "new10")
+        self.assertEqual(made[0]["reviewed"], made[0]["reviewed"][:10])
         self.assertEqual(chores.fixtures(self.store, bodies.get, known={"de_9", "de_10"}), [])
 
     def test_code_holds_make_no_fixture(self):
         self.chores(FakeRepo([pr(9, "Bump b from 1.0 to 1.1", checks=RED)])).run()
-        self.assertEqual(chores.fixtures(self.store, lambda *a: ""), [])
+        self.assertEqual(chores.fixtures(self.store, lambda *a: {}), [])
 
     def test_behaviour_changes_go_one_tier_up(self):
         def tier(notes):
@@ -288,7 +314,7 @@ class ChoresTest(unittest.TestCase):
         self.assertEqual(self.brother.models, ["haiku", "sonnet", "opus"])
         self.assertEqual([r["verdict"] for r in item["ladder"]], ["ESCALATE", "ESCALATE", "MERGE"])
         self.assertEqual(item["ladder"][0]["question"], "big brother failed")
-        self.assertEqual(chores.scorecard(self.store)["major"]["calls"], 3)
+        self.assertEqual(chores.scorecard(self.store)[WHO]["major"]["calls"], 3)
 
     def test_a_hold_above_the_bottom_stops_the_climb(self):
         (_, action, _), item = self.major(by={"sonnet": "HOLD: drop py3.9?\nwhy: new minimum"})
@@ -327,6 +353,109 @@ class ChoresTest(unittest.TestCase):
             chores.verdict("ESCALATE: need the repo\nwhy: no tools")[1], "need the repo"
         )
         self.assertEqual(chores.verdict("**MERGE**\nwhy: ok\nroll: right")[:3], ("MERGE", "", "ok"))
+
+    def test_claude_unreachable_is_later_and_records_nothing(self):
+        down = RuntimeError("claude -p failed: ")
+        out = self.chores(FakeRepo([pr(7, "Bump a from 1.0.0 to 1.0.1 in /t")]), raw=down).run()
+        self.assertEqual(out[0][:2], (7, "later"))
+        self.assertIn("big brother failed", out[0][2])
+        self.assertEqual(self.brother.models, ["haiku", "sonnet", "opus"])
+        self.assertEqual(self.store.pending(), [])
+        self.assertEqual(chores.scorecard(self.store), {})
+
+    def test_an_old_record_claude_never_answered_carries_no_label(self):
+        failed = {"model": "opus", "verdict": "ESCALATE", "question": chores.FAILED}
+        self.store.enqueue(
+            chores.KIND, {"repo": "pj/de", "pr": 4, "head": "sha4"}, "HOLD", "t",
+            escalate="no model could decide: big brother failed", roll={"choice": "yes"},
+            big_brother={"model": "opus", "verdict": "HOLD"}, ladder=[failed],
+            facts={"tier": "patch"},
+        )  # fmt: skip
+        self.assertEqual(chores.fixtures(self.store, lambda *a: {}), [])
+        self.assertEqual(chores.scorecard(self.store), {})
+
+    def test_scorecard_counts_a_pr_reviewed_twice_once(self):
+        held = "HOLD: ok?\nwhy: unsure\nroll: wrong"
+        repo = FakeRepo([pr(10, "Bump c from 2.0 to 2.1 in /t")])
+        self.chores(repo, raw=held).run()
+        repo.prs = [pr(10, "Bump c from 2.0 to 2.1 in /t", head="new10")]  # rebased
+        self.chores(repo).run()
+        row = chores.scorecard(self.store)[WHO]["minor"]
+        self.assertEqual((row["n"], row["agree"], row["false_yes"]), (1, 1, 0))
+
+    def test_roll_reads_her_rules_the_pr_and_what_code_found(self):
+        p = pr(3, "Bump a from 1.0.0 to 1.0.1 in /t", checks=GREEN_NAMED)
+        f = chores.facts(p)
+        self.assertEqual(
+            f["jobs"], {"passed": ["test-t"], "skipped": ["test-u"], "workflows": ["CI"]}
+        )
+        f["evidence"] = ["CI jobs that ran and passed: test-t."]
+        text = chores.roll_state(f)
+        self.assertTrue(text.startswith(chores.GUIDE))
+        self.assertIn(chores.state(f), text)
+        self.assertTrue(text.endswith("- CI jobs that ran and passed: test-t."))
+        self.assertNotIn("What code found", chores.state(f))  # big brother looks himself
+        seen = {}
+
+        class Brain(Roll):
+            def choose(self, system, user, choices, num_ctx=None):
+                seen.update(user=user, num_ctx=num_ctx)
+                return super().choose(system, user, choices)
+
+        said = chores.answer(Brain(0.8), f)
+        self.assertEqual((said["choice"], said["answer"]), ("yes", chores.ANSWER))
+        self.assertIn("What code found in the repo", seen["user"])
+        self.assertEqual(seen["num_ctx"], chores.NUM_CTX)
+
+    def test_a_veto_is_recorded_beside_her_answer_never_over_it(self):
+        action = pr(5, "Bump actions/x from 4 to 4.1", files=(".github/workflows/ci.yml",))
+        f = chores.facts(action)
+        self.assertIsNone(chores.veto({**f, "unrun": []}))
+        self.assertIsNone(chores.veto({**f, "unrun": None}))  # the repo was not read
+        f["unrun"] = ["weekly.yml"]
+        said = chores.answer(Roll(0.9), f)
+        self.assertEqual((said["choice"], said["p_raw"], said["final"]), ("yes", 0.9, "no"))
+        self.assertIn("did not run on this PR: weekly.yml", said["veto"])
+        self.assertEqual(said["harness"], chores.HARNESS)
+        no = chores.answer(Roll(0.1), {**f, "unrun": []})
+        self.assertEqual((no["choice"], no["veto"], no["final"]), ("no", None, "no"))
+
+        def provider(title):
+            return chores.facts(pr(6, title, files=("infra/.terraform.lock.hcl",)))
+
+        self.assertIn("Terraform", chores.veto(provider("Bump a/b from 2.1.0 to 2.2.0 in /infra")))
+        self.assertIsNone(chores.veto(provider("Bump a/b from 2.1.0 to 2.1.1 in /infra")))
+
+    def test_scorecard_scores_the_model_and_the_model_under_the_harness(self):
+        held = "HOLD: ok?\nwhy: mocked\nroll: wrong"
+        p = pr(6, "Bump a/b from 2.1.0 to 2.2.0 in /infra", files=("infra/.terraform.lock.hcl",))
+        self.chores(FakeRepo([p]), raw=held).run()
+        (item,) = self.store.pending()
+        self.assertEqual((item["roll"]["choice"], item["roll"]["final"]), ("yes", "no"))
+        card = chores.scorecard(self.store)
+        alone, harnessed = card[WHO]["minor"], card[f"{WHO} + harness {chores.HARNESS}"]["minor"]
+        self.assertEqual((alone["agree"], alone["false_yes"]), (0, 1))
+        self.assertEqual((harnessed["agree"], harnessed["false_yes"]), (1, 0))
+        p["headRefOid"] = "rebased"
+        dry = self.chores(FakeRepo([p]), apply=False).run()
+        self.assertIn("roll yes 0.90 (vetoed)", dry[0][2])
+
+    def test_a_grouped_pr_lists_its_packages_and_its_largest_jump(self):
+        p = pr(8, "Bump the python group across 1 directory with 2 updates", files=("uv.lock",))
+        p["body"] = (
+            "Bumps the python group with 2 updates in the / directory:\n\n"
+            "| Package | From | To |\n| --- | --- | --- |\n"
+            "| [duckdb](https://github.com/duckdb/duckdb-python) | `2.0.0` | `2.0.1` |\n"
+            "| [pytz](https://github.com/stub42/pytz) | `2026.5` | `2027.1` |\n"
+        )
+        f = chores.facts(p)
+        self.assertEqual(f["tier"], "major")  # the tier is still code's most careful
+        self.assertIn(
+            "A group of 2 updates in /, the largest a major bump: "
+            "duckdb 2.0.0 to 2.0.1 (patch), pytz 2026.5 to 2027.1 (major).",
+            chores.state(f),
+        )
+        self.assertNotIn("Package None", chores.state(f))
 
 
 if __name__ == "__main__":

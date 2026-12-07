@@ -3,7 +3,7 @@
 Current state only; history is in git and the PRs. Update this file in the same PR as the
 work it describes.
 
-_Updated 2026-11-25._
+_Updated 2026-12-06._
 
 ## Now
 
@@ -47,7 +47,27 @@ _Updated 2026-11-25._
   airbyte provider 1.3): opus pushed `86f1908`, CI green, waiting on PJ's Merge tap.
 - data-engineering Dependabot backlog is Roll's chores training set: the daily run works
   it down (one merge per directory per run, 10 a day); each run grows the record, `lab roll chores-fixtures`
-  turns it into the `dependabot-merge` stage (24 fixtures from the record so far).
+  turns it into the `dependabot-merge` stage, rebuilt 2026-12-06: 106 fixtures, 9 holds
+  (5 of them from 2026-10-21, before the prompt said cut notes are normal).
+- Roll's chores answer, read against the record 2026-12-06 (84 PRs on `qwen2.5:14b`, 80
+  merged, 4 held): raw p was 0 or 1 with AUC 0.50 against Claude, and every patch PR
+  merged, so a constant yes would pass the patch bar. Her prompt is now her own
+  (`chores.ANSWER` 2): rules, the PR, and evidence code reads from the repo
+  (`evidence.py`, docs/roll-chores.md "What Roll reads"). Replayed on the
+  stage 2026-12-06 (`qwen2.5:14b`, 106 fixtures, old prompt against new): yes on merges
+  41 of 97 before, 88 of 97 now; yes on holds 3 of 9 before, 7 of 9 now. She agrees far
+  more and is wrong on more holds: of the three made under the current big-brother
+  prompt she says yes to two (a Terraform provider with mocked CI; an Action whose
+  workflow did not run, which her evidence line states). Patch since 2026-11-08: 29 of
+  29, with no hold to test her on. No tier is earned.
+  Two code vetoes sit over her yes (`chores.veto`, `HARNESS` 1): a workflow using the
+  Action did not run; a Terraform provider above a patch. On the stage they take her
+  yes on current-prompt holds from 2 of 3 to 0 of 3 and cost 3 of 97 merges; they were
+  found on the holds they are scored on. Her own answer is never rewritten: `veto` and
+  `final` are recorded beside it, the stage and calibration score the model alone, and
+  each record keeps what she read and the lab commit (docs/roll-chores.md, "The harness"). The scorecard is per brain and prompt, one row per PR; a review
+  Claude never answered is `later` and no label. The fitted `chores-merge` map goes at
+  the next calibration run (answers to the old prompt are no longer pairs).
 - Claude Code usage lands in `raw.claude_records` daily and feeds the `mart_claude_*`
   marts; credentials are redacted on ingest (#70).
 - Morning brief: `lab brief` (docs/brief.md), Rush's chat at 07:50 with his three oldest
@@ -138,8 +158,8 @@ _Updated 2026-11-25._
    senders stay local, rule-based scrubber); `keep-fixtures` rewrites from it; the teacher
    is off by default. Next: run `keep-fixtures` (230 of 271 disagreements are
    non-personal), then the matchers and escalation rules (`docs/plans/roll-keep.md`).
-2. `dependabot-merge` fight (mega-man, proto-14b, bass) once the backlog is through and
-   the stage is re-generated; bar 0.95 and zero false yeses, per tier, patch first.
+2. The `dependabot-merge` fight (mega-man, proto-14b,
+   bass), on PJ's go-ahead; bar 0.95 and zero false yeses, per tier, patch first.
 3. #71 Roll lands Auto's PRs by risk tier, shadow mode first.
 4. Radar: switch the page on (above) and check it on the phone against real data, which
    no Claude session can do. Slice 2
@@ -226,6 +246,12 @@ _Updated 2026-11-25._
   effort, and an upcoming chore counts once its day passes without a "done". Weight by
   effort, or require a done note? Not decided.
 
+- Roll earning patch: every patch PR in the record merged, so the fight cannot tell her
+  from a constant yes. Proposed: two weeks of "would have merged" in shadow, then her yes
+  merges and her no goes to haiku. Not agreed.
+- Roll earning minor and major: 4 holds in 84 PRs. Proposed: no tier is earned below 10
+  hold labels, with more sourced from the 2026-10-21 holds once PJ has labelled them and
+  from other repos' history. Not agreed.
 - Dependabot PR #58 (dbt-core 1.12.6, dev only; no security alerts open).
 - Eval storage: keep results indefinitely under `var/evals/<stage>/<run_id>.*` (today
   flat, ~4 MB) and prune `var/evals/cache/` (17 MB, rebuildable) past 30 days? Proposed,

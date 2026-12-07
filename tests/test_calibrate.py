@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from light_labs.agents.roll import chores
 from light_labs.core import calibrate, decide
 
 HAS_SKLEARN = importlib.util.find_spec("sklearn") is not None
@@ -83,9 +84,11 @@ class PairsTest(unittest.TestCase):
         }))  # fmt: skip
 
     def test_chores_pairs_use_raw_p_and_skip_fixtures(self):
-        self.item("sent", 1, "MERGE", {"p_yes": 0.4, "p_raw": 0.9, "brain": "ollama:x"})
-        self.item("rejected", 2, "HOLD", {"p_yes": 0.8})
-        self.item("sent", 3, "MERGE", {"p_yes": 0.8, "brain": "ollama:x"})
+        now = {"brain": "ollama:x", "answer": chores.ANSWER}
+        self.item("sent", 1, "MERGE", {"p_yes": 0.4, "p_raw": 0.9, **now})
+        self.item("rejected", 2, "HOLD", {"p_yes": 0.8, "answer": chores.ANSWER})
+        self.item("sent", 3, "MERGE", {"p_yes": 0.8, **now})
+        self.item("sent", 4, "MERGE", {"p_yes": 0.8, "brain": "ollama:x"})  # an earlier prompt
         with mock.patch.object(calibrate, "fixture_ids", return_value={"scouter_3"}):
             pairs = calibrate.collect(self.var)
         self.assertEqual(
