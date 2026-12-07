@@ -895,7 +895,7 @@ def roll_chores_fixtures(store, chores, rebuild=False):
         return gh.gh_json("pr", "view", str(number), "-R", repo, "--json", "body,statusCheckRollup")
 
     def found(repo, f):
-        return evidence.gather(checkouts.get(repo), {**f, "head": None})
+        return evidence.findings(checkouts.get(repo), {**f, "head": None})
 
     made = chores.fixtures(store, view, known, found)
     # One JSON object per line is valid YAML and keeps each PR's long notes on one line.

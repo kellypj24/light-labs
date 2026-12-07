@@ -94,6 +94,16 @@ class EvidenceTest(unittest.TestCase):
         self.assertIn("did NOT run on this PR", only[-1])
         self.assertEqual(len(only), 3)
 
+    def test_findings_name_the_workflows_that_did_not_run(self):
+        f = {"package": "astral-sh/setup-uv", "files": [".github/workflows/ci.yml"],
+             "directory": "/", "jobs": {"workflows": ["CI"]}}  # fmt: skip
+        self.assertEqual(evidence.findings(self.root, f)["unrun"], ["weekly.yml"])
+        f["jobs"] = {"workflows": ["CI", "Weekly"]}
+        self.assertEqual(evidence.findings(self.root, f)["unrun"], [])
+        self.assertIsNone(evidence.findings("/no/such/repo", f)["unrun"])
+        self.assertEqual(evidence.kind(["infra/.terraform.lock.hcl"]), "terraform")
+        self.assertEqual(evidence.kind(["svc/uv.lock"]), "python")
+
     def test_a_terraform_provider(self):
         lines = self.gather("snowflakedb/snowflake", ["infra/.terraform.lock.hcl"], "/infra")
         self.assertEqual(

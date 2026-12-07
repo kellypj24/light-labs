@@ -59,7 +59,13 @@ _Updated 2026-12-06._
   more and is wrong on more holds: of the three made under the current big-brother
   prompt she says yes to two (a Terraform provider with mocked CI; an Action whose
   workflow did not run, which her evidence line states). Patch since 2026-11-08: 29 of
-  29, with no hold to test her on. No tier is earned. The scorecard is per brain and prompt, one row per PR; a review
+  29, with no hold to test her on. No tier is earned.
+  Two code vetoes sit over her yes (`chores.veto`, `HARNESS` 1): a workflow using the
+  Action did not run; a Terraform provider above a patch. On the stage they take her
+  yes on current-prompt holds from 2 of 3 to 0 of 3 and cost 3 of 97 merges; they were
+  found on the holds they are scored on. Her own answer is never rewritten: `veto` and
+  `final` are recorded beside it, the stage and calibration score the model alone, and
+  each record keeps what she read and the lab commit (docs/roll-chores.md, "The harness"). The scorecard is per brain and prompt, one row per PR; a review
   Claude never answered is `later` and no label. The fitted `chores-merge` map goes at
   the next calibration run (answers to the old prompt are no longer pairs).
 - Claude Code usage lands in `raw.claude_records` daily and feeds the `mart_claude_*`
@@ -152,8 +158,7 @@ _Updated 2026-12-06._
    senders stay local, rule-based scrubber); `keep-fixtures` rewrites from it; the teacher
    is off by default. Next: run `keep-fixtures` (230 of 271 disagreements are
    non-personal), then the matchers and escalation rules (`docs/plans/roll-keep.md`).
-2. Roll's false yeses on holds: code vetoes or more prompt work (Open decisions). Then
-   the `dependabot-merge` fight (mega-man, proto-14b,
+2. The `dependabot-merge` fight (mega-man, proto-14b,
    bass), on PJ's go-ahead; bar 0.95 and zero false yeses, per tier, patch first.
 3. #71 Roll lands Auto's PRs by risk tier, shadow mode first.
 4. Radar: switch the page on (above) and check it on the phone against real data, which
@@ -241,11 +246,6 @@ _Updated 2026-12-06._
   effort, and an upcoming chore counts once its day passes without a "done". Weight by
   effort, or require a done note? Not decided.
 
-- Roll's false yeses: two facts code already reads would have caught every hold she got
-  wrong under the current prompt: a workflow using the Action did not run on the PR,
-  and a Terraform provider above a patch. As vetoes over her yes they cost 3 of 97
-  merges on the stage. Found on the same 9 holds they are tested on. Build the vetoes,
-  or keep working the prompt? Not decided.
 - Roll earning patch: every patch PR in the record merged, so the fight cannot tell her
   from a constant yes. Proposed: two weeks of "would have merged" in shadow, then her yes
   merges and her no goes to haiku. Not agreed.

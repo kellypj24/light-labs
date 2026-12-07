@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from light_labs.agents.roll import chores
 from light_labs.core.store import Store
@@ -130,8 +131,12 @@ class ChoresTest(unittest.TestCase):
         (item,) = [json.loads(p.read_text()) for p in self.store.root.glob("queue/sent/*.json")]
         self.assertEqual(
             item["roll"],
-            {"choice": "yes", "p_yes": 0.9, "p_raw": 0.9, "brain": None, "answer": chores.ANSWER},
-        )
+            {"choice": "yes", "p_yes": 0.9, "p_raw": 0.9, "brain": None, "answer": chores.ANSWER,
+             "harness": chores.HARNESS, "veto": None, "final": "yes"},
+        )  # fmt: skip
+        # Everything she read is on the record: the notes and what code found.
+        self.assertEqual(item["facts"]["body"], "Bumps x.")
+        self.assertEqual((item["facts"]["evidence"], item["facts"]["unrun"]), ([], None))
         self.assertEqual(item["big_brother"]["model"], "haiku")
         self.assertEqual(item["reason"], "merged by roll")
         self.assertNotIn("--admin", merge)
@@ -230,12 +235,23 @@ class ChoresTest(unittest.TestCase):
         self.chores(repo, raw=MERGE).run()
         bodies = {9: {"body": "notes 9", "statusCheckRollup": GREEN_NAMED},
                   10: {"body": "notes 10\nDependabot will resolve any conflicts"}}  # fmt: skip
-        made = chores.fixtures(self.store, lambda repo, n: bodies[n])
+        refetch = AssertionError("a record with its notes is not refetched")
+        made = chores.fixtures(self.store, mock.Mock(side_effect=refetch))
         self.assertEqual(
             [(f["id"], f["expect"]["label"], f["source"]) for f in made],
             [("de_9", "merge", "pj"), ("de_10", "merge", "claude")],
         )
+        self.assertEqual(made[1]["input"]["body"], "Bumps x.")  # what she read, as recorded
+        for path in self.store.root.glob("queue/*/*.json"):  # records from before 2026-12-06
+            old = json.loads(path.read_text())
+            for key in ("body", "evidence", "unrun", "jobs", "group"):
+                old["facts"].pop(key)
+            path.write_text(json.dumps(old))
+        made = chores.fixtures(self.store, lambda repo, n: bodies[n])
         self.assertEqual(made[1]["input"]["body"], "notes 10")
+        self.assertEqual(made[0]["input"]["jobs"]["passed"], ["test-t"])
+        self.assertEqual(made[0]["input"]["evidence"], ["CI jobs that ran and passed: test-t.",
+                                                        "CI jobs skipped: test-u."])  # fmt: skip
         self.assertEqual(made[1]["input"]["head"], "new10")
         self.assertEqual(made[0]["reviewed"], made[0]["reviewed"][:10])
         self.assertEqual(chores.fixtures(self.store, bodies.get, known={"de_9", "de_10"}), [])
@@ -390,6 +406,39 @@ class ChoresTest(unittest.TestCase):
         self.assertEqual((said["choice"], said["answer"]), ("yes", chores.ANSWER))
         self.assertIn("What code found in the repo", seen["user"])
         self.assertEqual(seen["num_ctx"], chores.NUM_CTX)
+
+    def test_a_veto_is_recorded_beside_her_answer_never_over_it(self):
+        action = pr(5, "Bump actions/x from 4 to 4.1", files=(".github/workflows/ci.yml",))
+        f = chores.facts(action)
+        self.assertIsNone(chores.veto({**f, "unrun": []}))
+        self.assertIsNone(chores.veto({**f, "unrun": None}))  # the repo was not read
+        f["unrun"] = ["weekly.yml"]
+        said = chores.answer(Roll(0.9), f)
+        self.assertEqual((said["choice"], said["p_raw"], said["final"]), ("yes", 0.9, "no"))
+        self.assertIn("did not run on this PR: weekly.yml", said["veto"])
+        self.assertEqual(said["harness"], chores.HARNESS)
+        no = chores.answer(Roll(0.1), {**f, "unrun": []})
+        self.assertEqual((no["choice"], no["veto"], no["final"]), ("no", None, "no"))
+
+        def provider(title):
+            return chores.facts(pr(6, title, files=("infra/.terraform.lock.hcl",)))
+
+        self.assertIn("Terraform", chores.veto(provider("Bump a/b from 2.1.0 to 2.2.0 in /infra")))
+        self.assertIsNone(chores.veto(provider("Bump a/b from 2.1.0 to 2.1.1 in /infra")))
+
+    def test_scorecard_scores_the_model_and_the_model_under_the_harness(self):
+        held = "HOLD: ok?\nwhy: mocked\nroll: wrong"
+        p = pr(6, "Bump a/b from 2.1.0 to 2.2.0 in /infra", files=("infra/.terraform.lock.hcl",))
+        self.chores(FakeRepo([p]), raw=held).run()
+        (item,) = self.store.pending()
+        self.assertEqual((item["roll"]["choice"], item["roll"]["final"]), ("yes", "no"))
+        card = chores.scorecard(self.store)
+        alone, harnessed = card[WHO]["minor"], card[f"{WHO} + harness {chores.HARNESS}"]["minor"]
+        self.assertEqual((alone["agree"], alone["false_yes"]), (0, 1))
+        self.assertEqual((harnessed["agree"], harnessed["false_yes"]), (1, 0))
+        p["headRefOid"] = "rebased"
+        dry = self.chores(FakeRepo([p]), apply=False).run()
+        self.assertIn("roll yes 0.90 (vetoed)", dry[0][2])
 
     def test_a_grouped_pr_lists_its_packages_and_its_largest_jump(self):
         p = pr(8, "Bump the python group across 1 directory with 2 updates", files=("uv.lock",))

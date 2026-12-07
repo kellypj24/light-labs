@@ -182,12 +182,12 @@ def floor(t, directory):
 
 
 def action(t, pkg, ran):
-    """Lines about a GitHub Action: the workflows that use it and whether each ran on this
-    PR. A workflow that only runs on a schedule, a tag or a comment passes no judgment on
-    the new version."""
+    """(lines, unrun) about a GitHub Action: the workflows that use it and whether each
+    ran on this PR; `unrun` names the ones that did not. A workflow that only runs on a
+    schedule, a tag or a comment passes no judgment on the new version."""
     files = [f for f in t.grep(f"{pkg}@", ".github", fixed=True) if "/workflows/" in f]
     if not files:
-        return [f"No workflow uses `{pkg}`."]
+        return [f"No workflow uses `{pkg}`."], []
     did, did_not = [], []
     for path in files:
         m = re.search(r"^name:\s*['\"]?(.+?)['\"]?\s*$", t.show(path) or "", re.MULTILINE)
@@ -201,7 +201,7 @@ def action(t, pkg, ran):
             f"Workflows that use `{pkg}` and did NOT run on this PR, so CI never ran the new "
             f"version there: {_listed(did_not)}."
         )
-    return lines
+    return lines, did_not
 
 
 def terraform(t, directory, pkg):
@@ -230,22 +230,35 @@ def ci(f):
     return lines
 
 
-def gather(root, f, body=None, run=subprocess.run):
-    """Evidence lines for the PR whose facts are `f`, read from the checkout at `root`.
-    [] when there is no checkout to read; CI lines need only the PR."""
-    lines = ci(f)
+def kind(files):
+    """action / terraform / python, from the files a PR changes."""
+    if any(x.startswith(".github/") for x in files or []):
+        return "action"
+    if any(x.endswith(".terraform.lock.hcl") for x in files or []):
+        return "terraform"
+    return "python"
+
+
+def findings(root, f, body=None, run=subprocess.run):
+    """{lines, unrun} for the PR whose facts are `f`, read from the checkout at `root`.
+    `lines` are for Roll's prompt; `unrun` names the workflows that use a bumped Action
+    and did not run on the PR, for code to act on (chores.veto). With no checkout to
+    read, `lines` has only what the PR says about CI and `unrun` is None: unknown."""
+    lines, unrun = ci(f), None
     try:
         t = tree(root, f.get("head"), run) if root else None
         if t is None:
-            return lines
-        files = f.get("files") or []
+            return {"lines": lines, "unrun": unrun}
         grouped = f.get("group") or group(body or f.get("body"))
         packages = [f["package"]] if f.get("package") else [g[0] for g in grouped]
-        if any(x.startswith(".github/") for x in files):
-            ran = set((f.get("jobs") or {}).get("workflows") or [])
+        what = kind(f.get("files"))
+        if what == "action":
+            ran, unrun = set((f.get("jobs") or {}).get("workflows") or []), []
             for pkg in packages:
-                lines += action(t, pkg, ran)
-        elif any(x.endswith(".terraform.lock.hcl") for x in files):
+                more, missed = action(t, pkg, ran)
+                lines += more
+                unrun += [m for m in missed if m not in unrun]
+        elif what == "terraform":
             for pkg in packages:
                 lines += terraform(t, f.get("directory") or "/", pkg)
         else:
@@ -254,4 +267,9 @@ def gather(root, f, body=None, run=subprocess.run):
                 lines += python(t, f.get("directory") or "/", pkg)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    return lines
+    return {"lines": lines, "unrun": unrun}
+
+
+def gather(root, f, body=None, run=subprocess.run):
+    """The evidence lines alone (`findings`)."""
+    return findings(root, f, body, run)["lines"]

@@ -71,7 +71,9 @@ def dependabot_merge(brain, memory, inp):
 
     out = answer(brain, inp)
     label = "merge" if out["choice"] == "yes" else "hold"
-    return {"raw": out["choice"], "draft": label, "label": label, "notes": f"p_yes {out['p_yes']}"}
+    # The model's own answer is what a fight scores; the harness's is in the notes.
+    notes = f"p_yes {out['p_yes']}, with harness {out['harness']}: {out['final']}"
+    return {"raw": out["choice"], "draft": label, "label": label, "notes": notes}
 
 
 STAGES = {

@@ -24,6 +24,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from light_labs import config
 from light_labs.agents.roll import evidence
 from light_labs.core.brain import brain_for
 from light_labs.core.decide import ask
@@ -73,6 +74,9 @@ QUESTION = (
 # project never ran on, notes cut short, a grouped PR. Bump ANSWER when this text or what
 # roll_state shows changes: her answers before and after are different measurements.
 ANSWER = 2
+# The rules code puts over her yes (`veto`). Bump when one changes: the model's answer and
+# the harness around it are recorded apart, so each can be scored alone.
+HARNESS = 1
 GUIDE = """You are deciding whether a Dependabot PR can merge with no human review. CI has
 already passed with the new version installed. Answer yes when the bump is routine for
 this repo, no when a person has to look.
@@ -247,13 +251,28 @@ def roll_state(f):
     return f"{GUIDE}{state(f)}\n\nWhat code found in the repo:\n{block}"
 
 
+def veto(f):
+    """Why code turns a yes into a no, or None. Facts the evidence already holds and a
+    one-token answer does not weigh: both were holds she said yes to with the line in
+    front of her (light-labs #172, data-engineering #363). A veto never makes a no a yes."""
+    if f.get("unrun"):
+        return f"a workflow that uses the action did not run on this PR: {', '.join(f['unrun'])}"
+    if evidence.kind(f.get("files")) == "terraform" and f.get("jump") != "patch":
+        return "a Terraform provider above a patch: CI tests it against a mock"
+    return None
+
+
 def answer(brain, f):
-    """Roll's yes/no on a PR: what a run records and the dependabot-merge stage scores."""
+    """Roll's yes/no on a PR: what a run records and the dependabot-merge stage scores.
+    `choice`, `p_yes` and `p_raw` are the model's and are never rewritten; `veto` and
+    `final` are what the harness made of them."""
     a = ask(brain, roll_state(f), QUESTION, key="chores-merge", num_ctx=NUM_CTX)
     model = getattr(brain, "model", None)
     spec = f"ollama:{model}" if model and hasattr(brain, "choose") else model
+    why = veto(f)
     return {"choice": a.choice, "p_yes": round(a.p(), 3), "p_raw": round(a.raw["yes"], 3),
-            "brain": spec, "answer": ANSWER}  # fmt: skip
+            "brain": spec, "answer": ANSWER,
+            "harness": HARNESS, "veto": why, "final": "no" if why else a.choice}  # fmt: skip
 
 
 def transient(f):
@@ -344,7 +363,8 @@ class Chores:
             # Before Roll and Claude: a capped PR is decided on a later day, not held.
             return f["number"], "later", f"daily merge cap {self.cap} reached"
         prompt = state(f)
-        f["evidence"] = evidence.gather(self.repo.path, f)
+        found = evidence.findings(self.repo.path, f)
+        f["evidence"], f["unrun"] = found["lines"], found["unrun"]
         roll = None
         if self.roll is not None:
             try:
@@ -381,8 +401,11 @@ class Chores:
             roll=roll,
             big_brother={"model": model, "verdict": call, "why": why, "critique": critique},
             ladder=rungs,
-            facts={k: v for k, v in f.items() if k != "body"},
+            # Everything she read, the notes included: a fixture made from this record is
+            # her input, not a refetch (Dependabot rewrites a PR's body on a rebase).
+            facts=f,
             brain=f"claude:{model}" if model else None,
+            commit=config.git_state()[0],
         )
         if call == "MERGE":
             try:
@@ -463,6 +486,8 @@ class Chores:
 
     def _note(self, f, roll, rungs, question, why):
         said = f"roll {roll['choice']} {roll['p_yes']:.2f}" if roll else "roll -"
+        if roll and roll.get("veto"):
+            said += " (vetoed)"
         who = _path(rungs) or "code"
         return f"{f['jump']}, {said}, {who}: {question or why}"
 
@@ -586,19 +611,24 @@ def scorecard(store):
             latest[(asked(item["roll"]), t["repo"], t["pr"])] = item
     rows = {}
     for (who, _, _), item in latest.items():
-        bb = item["big_brother"]
-        said_yes = item["roll"]["choice"] == "yes"
-        row = rows.setdefault(who, {}).setdefault(
-            item["facts"]["tier"],
-            {"n": 0, "agree": 0, "false_yes": 0, "overruled": 0, "calls": 0, "settled": {}},
-        )
-        row["n"] += 1
-        row["calls"] += len(item.get("ladder") or [bb])
-        row["settled"][bb["model"]] = row["settled"].get(bb["model"], 0) + 1
-        row["agree"] += said_yes == (bb["verdict"] == "MERGE")
-        row["false_yes"] += said_yes and bb["verdict"] == "HOLD"
-        outcome = item.get("reason") or ""
-        row["overruled"] += bb["verdict"] == "HOLD" and outcome.startswith("merged")
+        bb, roll = item["big_brother"], item["roll"]
+        # The model alone, then the model under the harness when the record has it.
+        said = [(who, roll["choice"])]
+        if roll.get("final"):
+            said.append((f"{who} + harness {roll['harness']}", roll["final"]))
+        for name, choice in said:
+            said_yes = choice == "yes"
+            row = rows.setdefault(name, {}).setdefault(
+                item["facts"]["tier"],
+                {"n": 0, "agree": 0, "false_yes": 0, "overruled": 0, "calls": 0, "settled": {}},
+            )
+            row["n"] += 1
+            row["calls"] += len(item.get("ladder") or [bb])
+            row["settled"][bb["model"]] = row["settled"].get(bb["model"], 0) + 1
+            row["agree"] += said_yes == (bb["verdict"] == "MERGE")
+            row["false_yes"] += said_yes and bb["verdict"] == "HOLD"
+            outcome = item.get("reason") or ""
+            row["overruled"] += bb["verdict"] == "HOLD" and outcome.startswith("merged")
     return rows
 
 
@@ -624,8 +654,9 @@ def fixtures(store, pr_view, known=(), found=None):
     latest review with a label), skipping ids in `known`. Dependabot PRs in PJ's public
     repos are public, so the PR itself is the fixture; `pr_view(repo, number)` fetches
     what the record leaves out (`body`, `statusCheckRollup`). The evidence lines are the
-    record's when the run that decided the PR gathered them; for older records
-    `found(repo, facts)` gathers them now, from the repo as it is today."""
+    record's when the run that decided the PR gathered them, and so are the notes; for
+    older records the notes are refetched and `found(repo, facts)` (evidence.findings)
+    reads the repo as it is today."""
     latest = {}
     for item in reviews(store):
         if outcome(item):
@@ -638,13 +669,15 @@ def fixtures(store, pr_view, known=(), found=None):
             continue
         label, source = outcome(item)
         f = item["facts"]
-        pr = pr_view(repo, number) or {}
-        body = _BOILERPLATE.split(pr.get("body") or "", maxsplit=1)[0]
-        inp = {**f, "body": body.strip()[:BODY_CHARS]}
-        inp.setdefault("jobs", jobs(pr.get("statusCheckRollup")))
-        inp.setdefault("group", [] if f.get("package") else evidence.group(pr.get("body")))
-        if "evidence" not in inp:
-            inp["evidence"] = found(repo, inp) if found else evidence.ci(inp)
+        inp = dict(f)
+        if "body" not in inp or "evidence" not in inp:  # a record from before 2026-12-06
+            pr = pr_view(repo, number) or {}
+            body = _BOILERPLATE.split(pr.get("body") or "", maxsplit=1)[0]
+            inp["body"] = body.strip()[:BODY_CHARS]
+            inp.setdefault("jobs", jobs(pr.get("statusCheckRollup")))
+            inp.setdefault("group", [] if f.get("package") else evidence.group(pr.get("body")))
+            read = found(repo, inp) if found else {"lines": evidence.ci(inp), "unrun": None}
+            inp["evidence"], inp["unrun"] = read["lines"], read["unrun"]
         out.append({
             "id": fid, "category": f["tier"], "source": source, "reviewed": item["created"][:10],
             "input": inp, "expect": {"label": label},

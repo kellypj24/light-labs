@@ -47,6 +47,32 @@ Evidence is read through git at the PR's head when the checkout has that commit,
 (`facts.evidence`). `chores.ANSWER` numbers her prompt and is recorded with each answer:
 the scorecard and the calibration pairs keep answers to different prompts apart.
 
+## The harness, and what is kept apart from it
+
+A one-token answer does not weigh a line of evidence against a rule. Where a fact code
+already reads decides the matter, code decides it (`chores.veto`):
+
+| Veto | Fact |
+|---|---|
+| Action not run | A workflow that uses the bumped Action did not run on this PR (`facts.unrun`). |
+| Terraform provider above a patch | CI tests providers against a mock. |
+
+A veto turns a yes into a no and never the reverse. It is recorded beside her answer,
+never over it, so the model and the harness can each be scored alone and a later model
+can be replayed on the same inputs:
+
+| Field on `roll` | Whose | Meaning |
+|---|---|---|
+| `choice`, `p_raw` | the model's | Her answer and its probability. Never rewritten. |
+| `p_yes` | calibration's | `p_raw` through the fitted map, when there is one. |
+| `brain`, `answer` | | The model and the number of the prompt she was given (`ANSWER`). |
+| `veto`, `final`, `harness` | the harness's | The rule that fired (or none), the answer after it, and the rules' number (`HARNESS`). |
+
+Big brother is told her `choice`, so his critique is of the model. The stage and the
+calibration pairs score `choice` and `p_raw`; the scorecard has a row for the model and a
+row for the model under the harness. The item also keeps everything she read
+(`facts`, with the notes as shown and the evidence lines) and the lab commit that ran.
+
 ## The ladder
 
 Code sets a tier from the bump: patch of lock files only; minor; major (0.x minor counts,
@@ -130,9 +156,10 @@ review: the record's facts plus the PR's notes, refetched (Dependabot PRs in pub
 are public, so no rewrite). Label `merge` / `hold` is Claude's verdict, or `merge` when PJ
 merged a hold himself; a close carries no label (Dependabot closes what it supersedes).
 PRs code held never reached Claude and make no fixture, and neither does a review Claude
-never answered. Each fixture carries the date it was reviewed and the evidence lines; for
-records from before evidence was gathered, `chores-fixtures` gathers them from the repo as
-it is today. Rebuild after a change to what Roll is shown. The stage scores the same
+never answered. Each fixture carries the date it was reviewed and her input as recorded;
+for records from before 2026-12-06, which kept neither the notes nor the evidence,
+`chores-fixtures` refetches the notes and reads the repo as it is today. Rebuild after a
+change to what Roll is shown. The stage scores the same
 `chores.answer` call a run records.
 
 A wrong answer merges without review, so the bar is 0.95 and zero false yeses (PJ
