@@ -819,7 +819,8 @@ def cmd_roll(args):
     from light_labs.agents import roll
     from light_labs.agents.roll import inbox
 
-    if args.cmd in ("chores", "scorecard", "chores-fixtures", "chores-relabel"):
+    if args.cmd in ("chores", "scorecard", "chores-fixtures", "chores-relabel",
+                    "chores-challenge", "earning"):  # fmt: skip
         return roll_chores(args)
     if not roll.TELEGRAM_CHAT:
         sys.exit("ROLL_TELEGRAM_CHAT is not set")
@@ -930,6 +931,112 @@ def roll_chores_relabel(chores, ids):
         sys.exit(f"no such fixture: {', '.join(sorted(todo))}")
 
 
+def _stage_fixtures():
+    return [fx for fx in map(_stage_fixture, _chores_stage().read_text().splitlines()) if fx]
+
+
+def _challenge_dir():
+    from light_labs.agents import roll
+
+    path = roll.HOME / "challenges"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _jsonl(path):
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def roll_chores_challenge_make(chores, want):
+    """Label challenge candidates (chores.challenge) with the current ladder until the
+    stage holds `want` of them. A hold joins the stage; every labelled candidate, kept or
+    not, is appended to var/roll/challenges/labelled.jsonl, so a later run skips it."""
+    from light_labs.gitops import Repo
+
+    stage, log = _chores_stage(), _challenge_dir() / "labelled.jsonl"
+    fixtures = _stage_fixtures()
+    have = sum(fx["category"] == chores.CHALLENGE for fx in fixtures)
+    seen = {fx["id"] for fx in fixtures} | {c["id"] for c in _jsonl(log)}
+    checkouts, names = _chores_checkouts(chores), list(chores.MUTATIONS)
+    sources = [fx for fx in fixtures if fx["category"] == "patch"]
+    # One mutation per source on the first pass, the next one on the second, and so on.
+    for n, fx in ((n + k, fx) for k in range(len(names)) for n, fx in enumerate(sources)):
+        if have >= want:
+            break
+        candidate = chores.challenge(fx, names[n % len(names)])
+        checkout = checkouts.get(fx["repo"])
+        if not candidate or candidate["id"] in seen or checkout is None:
+            continue
+        at = Repo(checkout).git("rev-parse", "--short", "HEAD").strip()
+        try:
+            made = chores.challenge_label(candidate, chores.big_brother(checkout), repo_at=at)
+        except RuntimeError as e:
+            sys.exit(f"roll chores-challenge: {e}")
+        with log.open("a") as f:
+            f.write(json.dumps(made, ensure_ascii=False) + "\n")
+        kept = made["expect"]["label"] == "hold"
+        if kept:
+            with stage.open("a") as f:
+                f.write(f"  - {json.dumps(made, ensure_ascii=False)}\n")
+            have += 1
+        c = made["challenge"]
+        print(f"{made['id']}: {c['verdict']} ({c['ladder']}){'' if kept else ', set aside'}: "
+              f"{c['question'] or c['why']}", flush=True)  # fmt: skip
+    print(f"{have} of {want} challenges in {stage.name}")
+
+
+def roll_chores_challenge_answer(chores, force=""):
+    """Roll's current brain answers every challenge in the stage; each answer is appended
+    to var/roll/challenges/answers.jsonl with the brain, ANSWER and HARNESS it was made
+    under (`lab roll earning` reads the latest run that matches the current three)."""
+    from light_labs.agents import roll
+    from light_labs.core import heavy
+    from light_labs.core.brain import brain_for
+
+    todo = [fx for fx in _stage_fixtures() if fx["category"] == chores.CHALLENGE]
+    brain = brain_for(roll.CHORES_BRAIN, source="roll/chores")
+    run = datetime.now(UTC).isoformat(timespec="seconds")
+    try:
+        with heavy.job("roll-challenge", force=force, detail={"total": len(todo)}) as guard:
+            for fx in todo:
+                guard.check()
+                said = chores.answer(brain, fx["input"])
+                with (_challenge_dir() / "answers.jsonl").open("a") as f:
+                    f.write(json.dumps({"run": run, "id": fx["id"], **said}) + "\n")
+                print(f"{fx['id']}: {said['choice']} {said['p_raw']:.2f}"
+                      f"{' (vetoed)' if said['veto'] else ''}", flush=True)  # fmt: skip
+    except (heavy.Busy, heavy.Overheated) as e:
+        sys.exit(f"roll chores-challenge: stopped: {e}")
+
+
+def roll_earning(store, chores):
+    """Where Roll stands on earning the patch tier (chores.earning)."""
+    from light_labs.agents import roll
+
+    said = {}
+    for a in _jsonl(_challenge_dir() / "answers.jsonl"):  # oldest first: the latest wins
+        now = (roll.CHORES_BRAIN, chores.ANSWER, chores.HARNESS)
+        if (a["brain"], a["answer"], a["harness"]) == now:
+            said[a["id"]] = a
+    who = f"{roll.CHORES_BRAIN} #{chores.ANSWER}"
+    shadow = chores.scorecard(store).get(f"{who} + harness {chores.HARNESS}", {}).get("patch")
+    e = chores.earning(_stage_fixtures(), said, shadow)
+    live = e["shadow"]
+    agree = f"{live['agree'] / live['n']:.0%}" if live["n"] else "n/a"
+    print(f"patch, {who}, harness {chores.HARNESS}")
+    print(f"  holds in the tier    {e['holds']} of {e['real']} real labels: "
+          f"at most {e['base']:.1%}")  # fmt: skip
+    print(f"  challenge holds      yes to {e['missed']} of {e['asked']} asked "
+          f"({e['missed_raw']} before the harness; {e['challenges']} in the stage, "
+          f"{chores.CHALLENGES} needed): at most {e['miss']:.1%}")  # fmt: skip
+    print(f"  wrong merges         at most {e['bound']:.2%} of patch PRs at "
+          f"{chores.CONFIDENCE:.0%} confidence; bar {e['bar']:.0%}: "
+          f"{'met' if e['measured'] else 'not met'}")  # fmt: skip
+    print(f"  shadow               {live['n']} of {chores.SHADOW} live answers, agree {agree}, "
+          f"false yes {live['false_yes']}: {'met' if e['shadowed'] else 'not met'}")  # fmt: skip
+    print(f"  patch                {'earned' if e['earned'] else 'not earned'}")
+
+
 def roll_chores_fixtures(store, chores, rebuild=False):
     """Append the record's new Claude-reviewed PRs to the dependabot-merge stage; with
     `rebuild`, write every fixture again from the record (a PR reviewed again since has a
@@ -957,6 +1064,8 @@ def roll_chores_fixtures(store, chores, rebuild=False):
         return evidence.findings(checkouts.get(repo), {**f, "head": None})
 
     made = chores.fixtures(store, view, known, found, relabels)
+    if rebuild:  # challenges are not in the record either
+        made += [fx for fx in relabels.values() if fx["source"] == "synthetic"]
     # One JSON object per line is valid YAML and keeps each PR's long notes on one line.
     lines = "".join(f"  - {json.dumps(fx, ensure_ascii=False)}\n" for fx in made)
     path.write_text(text.rstrip("\n") + "\n" + lines)
@@ -976,6 +1085,12 @@ def roll_chores(args):
         return roll_chores_fixtures(store, chores, args.rebuild)
     if args.cmd == "chores-relabel":
         return roll_chores_relabel(chores, args.ids)
+    if args.cmd == "chores-challenge":
+        if args.answer:
+            return roll_chores_challenge_answer(chores, args.force)
+        return roll_chores_challenge_make(chores, args.make)
+    if args.cmd == "earning":
+        return roll_earning(store, chores)
     if args.cmd == "scorecard":
         print(f"{'tier':6} {'n':>4} {'agree':>6} {'false yes':>10} {'PJ overruled':>13} "
               f"{'calls':>6}  settled by")  # fmt: skip
@@ -1474,6 +1589,15 @@ def parser():
         "chores-relabel", help="label dependabot-merge fixtures again at the current REVIEW"
     )
     relabel_p.add_argument("ids", nargs="+", help="fixture ids, e.g. data_engineering_247")
+    challenge_p = rocmd.add_parser(
+        "chores-challenge", help="patch challenge fixtures: make them, or have Roll answer them"
+    )
+    challenge_p.add_argument(
+        "--make", type=int, default=20, metavar="N", help="label candidates until the stage has N"
+    )
+    challenge_p.add_argument("--answer", action="store_true", help="Roll answers the challenges")
+    challenge_p.add_argument("--force", default="", metavar="REASON", help="skip the preflight")
+    rocmd.add_parser("earning", help="where Roll stands on earning the patch tier")
     google_p = sub.add_parser("google", help="robots' Google sign-ins (Gmail, Calendar)")
     gocmd = google_p.add_subparsers(dest="cmd", required=True)
     for name, text in (

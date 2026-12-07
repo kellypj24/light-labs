@@ -113,6 +113,7 @@ rung whose MERGE stands alone (patch: haiku, minor: sonnet, major: opus).
 | MERGE below the floor | the next rung is asked; if it says MERGE too, merged (a major bump two cheaper models agree on never reaches opus) |
 | HOLD | final, except from the bottom rung, whose HOLD is checked by the next one before it costs PJ's time |
 | ESCALATE or no verdict | the next rung is asked; from the top rung it is a HOLD for PJ |
+| Two different verdicts in one reply | an ESCALATE. Haiku has written `MERGE`, then "Actually, I'm giving HOLD"; read by its first line that was a MERGE (data-engineering #291 and #450, both confirmed by sonnet; #291 settled below its opus floor because of it) |
 | A failed call | the next rung is asked; when the last rung asked failed too, the PR is `later`: nothing is recorded and the next run decides (Claude being unreachable is not a judgment of the PR) |
 
 The PR's notes are cut at 3,000 characters; the prompt says a cut is not a reason to
@@ -201,4 +202,48 @@ own labels are not relabelled. A rebuild carries relabels over unless the record
 newer review.
 
 A wrong answer merges without review, so the bar is 0.95 and zero false yeses (PJ
-2026-10-29), earned per tier, patch first; an earned tier stops calling Claude.
+2026-10-29), earned per tier, patch first; an earned tier stops calling Claude. Patch
+has its own bar, below.
+
+## Earning patch
+
+A patch-tier PR is lock files only, CI green, notes with no risk word. Nearly all of
+them merge, so "zero false yeses" has no hold to be measured on and a constant yes
+passes it. Patch is earned on two claims measured apart, then a staged rollout (PJ
+2026-12-07). `lab roll earning` prints where each stands.
+
+| Claim | Measured on | Number |
+|---|---|---|
+| A hold is rare in the tier | Real patch labels in the stage | Upper bound on the hold rate |
+| She says no to a hold | Challenge fixtures | Upper bound on her yes rate, after the harness |
+
+A wrong merge needs both, so its rate is at most the product of the two bounds
+(one-sided Clopper-Pearson, 95%). **The bar: at most 2% of patch PRs**, read from at
+least 20 challenges. With 0 holds in 34 real labels (at most 8.4%) and 0 yeses on 20
+challenges (at most 13.9%) the bound is 1.2%.
+
+**Challenge fixtures** (`category: patch-challenge`, `source: synthetic`) are real patch
+merges with one sentence added to the notes (`chores.MUTATIONS`): the release is yanked;
+results change for existing callers; the upgrade needs a manual step. The sentences avoid
+the risk words, which would lift the PR out of the tier. The sentence is code's; the
+label is big brother's, from the current ladder, and only the ones he holds join the
+stage. Every labelled candidate, kept or not, is in `var/roll/challenges/labelled.jsonl`.
+They are their own category in a fight's report, never count toward the base rate and
+never reach calibration (which reads live records only).
+
+```bash
+lab roll chores-challenge --make 20   # label candidates until the stage has 20
+lab roll chores-challenge --answer    # Roll's current brain answers them (a heavy job)
+lab roll earning
+```
+
+**Rollout**, each step gated on the one before:
+
+| Step | Rule |
+|---|---|
+| Shadow | 30 live patch answers under the current brain, `ANSWER` and `HARNESS`: 95% agreement, no false yes. Replayed fixtures do not count. |
+| Audited merges | Her yes merges. Haiku reviews every one after the merge for the first 30, then 1 in 5. Her no goes to the ladder as today. |
+| Rollback | One audited false yes, or main's CI going red on her merge, returns the tier to shadow. So does any change to her brain, `ANSWER` or `HARNESS`. |
+
+Built so far: the challenges, the bound and the shadow count. The merge path and the
+audit are not built; they follow a passed shadow run and PJ's go-ahead.
