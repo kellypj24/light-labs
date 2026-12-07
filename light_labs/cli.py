@@ -877,27 +877,41 @@ def roll_keep(args, bot, roll):
     print(text)
 
 
-def roll_chores_fixtures(store, chores):
-    """Append the record's new Claude-reviewed PRs to the dependabot-merge stage."""
+def roll_chores_fixtures(store, chores, rebuild=False):
+    """Append the record's new Claude-reviewed PRs to the dependabot-merge stage; with
+    `rebuild`, write every fixture again from the record (a PR reviewed again since has a
+    newer label, and fixtures made before a change to what Roll is shown lack it)."""
     import re
     from collections import Counter
 
+    from light_labs.agents import roll
+    from light_labs.agents.roll import evidence
     from light_labs.gitops import Repo
 
     gh = Repo(config.REPO)
     path = config.REPO / "evals" / "stages" / "dependabot-merge.yaml"
     text = path.read_text()
+    if rebuild:
+        text = text[: text.index("\nfixtures:\n")] + "\nfixtures:\n"
     known = set(re.findall(r'"id": "([^"]+)"', text))
+    checkouts = {}
+    for checkout, _ in chores.repos(roll.CHORES_REPOS):
+        name = Repo(checkout).gh_json("repo", "view", "--json", "nameWithOwner")
+        checkouts[name["nameWithOwner"]] = checkout
 
-    def body(repo, number):
-        return gh.gh_json("pr", "view", str(number), "-R", repo, "--json", "body")["body"]
+    def view(repo, number):
+        return gh.gh_json("pr", "view", str(number), "-R", repo, "--json", "body,statusCheckRollup")
 
-    made = chores.fixtures(store, body, known)
+    def found(repo, f):
+        return evidence.findings(checkouts.get(repo), {**f, "head": None})
+
+    made = chores.fixtures(store, view, known, found)
     # One JSON object per line is valid YAML and keeps each PR's long notes on one line.
     lines = "".join(f"  - {json.dumps(fx, ensure_ascii=False)}\n" for fx in made)
     path.write_text(text.rstrip("\n") + "\n" + lines)
-    by = Counter(fx["expect"]["label"] for fx in made)
-    print(f"{len(made)} new fixtures ({dict(by)}), {len(known) + len(made)} in {path.name}")
+    by = Counter((fx["category"], fx["expect"]["label"]) for fx in made)
+    counts = ", ".join(f"{t} {label} {n}" for (t, label), n in sorted(by.items()))
+    print(f"{len(made)} new fixtures ({counts}), {len(known) + len(made)} in {path.name}")
 
 
 def roll_chores(args):
@@ -908,17 +922,18 @@ def roll_chores(args):
 
     store = Store(roll.HOME)
     if args.cmd == "chores-fixtures":
-        return roll_chores_fixtures(store, chores)
+        return roll_chores_fixtures(store, chores, args.rebuild)
     if args.cmd == "scorecard":
-        rows = chores.scorecard(store)
         print(f"{'tier':6} {'n':>4} {'agree':>6} {'false yes':>10} {'PJ overruled':>13} "
               f"{'calls':>6}  settled by")  # fmt: skip
-        for tier in ("patch", "minor", "major"):
-            r = rows.get(tier)
-            if r:
-                by = ", ".join(f"{m} {n}" for m, n in sorted(r["settled"].items()))
-                print(f"{tier:6} {r['n']:>4} {r['agree'] / r['n']:>6.0%} "
-                      f"{r['false_yes']:>10} {r['overruled']:>13} {r['calls']:>6}  {by}")  # fmt: skip
+        for who, tiers in sorted(chores.scorecard(store).items()):
+            print(who)
+            for tier in ("patch", "minor", "major"):
+                r = tiers.get(tier)
+                if r:
+                    by = ", ".join(f"{m} {n}" for m, n in sorted(r["settled"].items()))
+                    print(f"{tier:6} {r['n']:>4} {r['agree'] / r['n']:>6.0%} "
+                          f"{r['false_yes']:>10} {r['overruled']:>13} {r['calls']:>6}  {by}")  # fmt: skip
         return
     if args.all:
         text = roll.chores_all(args.apply)
@@ -1396,8 +1411,11 @@ def parser():
     )
     chores_p.add_argument("--text", action="store_true", help="with --all: text PJ the summary")
     rocmd.add_parser("scorecard", help="Roll's chore answers against Claude's, by tier")
-    rocmd.add_parser(
+    fixtures_p = rocmd.add_parser(
         "chores-fixtures", help="Claude-reviewed Dependabot PRs -> dependabot-merge fixtures"
+    )
+    fixtures_p.add_argument(
+        "--rebuild", action="store_true", help="write every fixture again from the record"
     )
     google_p = sub.add_parser("google", help="robots' Google sign-ins (Gmail, Calendar)")
     gocmd = google_p.add_subparsers(dest="cmd", required=True)

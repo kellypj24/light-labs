@@ -31,7 +31,7 @@ VAR = Path(os.environ.get("LAB_VAR", REPO / "var"))
 
 
 def git_state():
-    """(short commit, dirty) of the lab's checkout, or (None, None) outside git."""
+    """(short commit, dirty) of the lab's checkout or release, or (None, None) outside both."""
     import subprocess
 
     def git(*args):
@@ -41,7 +41,9 @@ def git_state():
 
     head = git("rev-parse", "--short", "HEAD")
     if head.returncode:
-        return None, None
+        # A deployed release (lab deploy) is a copy with no .git, in a folder named for
+        # its commit: the scheduled jobs run from one, and their records need the commit.
+        return (REPO.name, False) if REPO.parent.name == "releases" else (None, None)
     return head.stdout.strip(), bool(git("status", "--porcelain").stdout.strip())
 
 
