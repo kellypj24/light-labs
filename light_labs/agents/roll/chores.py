@@ -19,6 +19,7 @@ stops being called for the tiers she has earned.
 
 import hashlib
 import json
+import math
 import re
 import subprocess
 import threading
@@ -55,6 +56,7 @@ BODY_CHARS = 3000
 NUM_CTX = 8192
 # What a rung is recorded as asking when its call failed (Chores.climb).
 FAILED = "big brother failed"
+RAW_CHARS = 2000
 # Notes that say this go one tier up: haiku merged a patch whose notes listed behaviour
 # changes while its own reason said a human should check (dbt-core 1.12.6).
 _RISK = re.compile(
@@ -155,6 +157,9 @@ REVIEWS = (
 )
 
 _VERDICT = re.compile(r"^[\W_]*(MERGE|HOLD|ESCALATE)\b[\W_]*(.*)$", re.IGNORECASE)
+# A verdict on a later line: upper case and followed by its colon or the line's end, as
+# the format asks, so "HOLD" inside a sentence of the critique is not one.
+_SECOND = re.compile(r"^[\W_]*(MERGE|HOLD|ESCALATE)[\W_]*(:|$)")
 
 
 def parse_title(title):
@@ -360,13 +365,19 @@ def blocked(f):
 def verdict(raw):
     """(MERGE | HOLD | ESCALATE, the question, why, critique of Roll). The question is
     PJ's on a HOLD and the next rung's on an ESCALATE. Unparsable is an ESCALATE: the
-    next rung decides, and at the top of the ladder it becomes a HOLD."""
+    next rung decides, and at the top of the ladder it becomes a HOLD. So is a reply with
+    two different verdicts: haiku has written MERGE, then "Actually, I'm giving HOLD",
+    and the first line alone would have merged a patch PR on it."""
     lines = [line.strip() for line in raw.strip().splitlines() if line.strip()]
     field = {k: v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
     m = _VERDICT.match(lines[0]) if lines else None
     if not m:
         return "ESCALATE", "gave no verdict", raw.strip()[:300], ""
     call = m[1].upper()
+    later = {v[1] for v in map(_SECOND.match, lines[1:]) if v}
+    if later - {call}:
+        said = ", ".join([call, *sorted(later - {call})])
+        return "ESCALATE", f"gave more than one verdict ({said})", field.get("why", ""), ""
     question = "" if call == "MERGE" else (m[2].strip() or "?")
     return call, question, field.get("why", ""), field.get("roll", "")
 
@@ -587,14 +598,17 @@ def climb(f, told, ladder, big_brother):
         brain = big_brother(model)
         try:
             system = BIG_BROTHER + (WITH_TOOLS if getattr(brain, "tools", "") else NO_TOOLS)
-            call, question, why, critique = verdict(brain.think(system, told))
+            raw = brain.think(system, told)
+            call, question, why, critique = verdict(raw)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
-            call, question, why, critique = "ESCALATE", FAILED, str(e)[:300], ""
+            raw, call, question, why, critique = "", "ESCALATE", FAILED, str(e)[:300], ""
         last = getattr(brain, "last", None) or {}
         confirmed = bool(rungs) and rungs[-1]["verdict"] == "MERGE"
         rungs.append({
             "model": model, "verdict": call, "question": question, "why": why,
             "critique": critique, "review": REVIEW, "latency_s": last.get("latency_s"),
+            # What he wrote, as written: the fields above are a parse of it.
+            "raw": raw[:RAW_CHARS],
             "cost_usd": last.get("cost_usd"),
         })  # fmt: skip
         if (call == "MERGE" and (i >= floor or confirmed)) or (call == "HOLD" and i):
@@ -781,18 +795,133 @@ def relabel(fx, big_brother, ladder=LADDER, today=None, repo_at=None):
     Claude could not be reached."""
     if fx["source"] == "pj":
         raise ValueError(f"{fx['id']}: the label is PJ's")
+    return relabelled(fx, _review(fx, big_brother, ladder, today, repo_at))
+
+
+def _review(fx, big_brother, ladder, today, repo_at):
+    """The current ladder's label for a fixture's text, with what made it."""
     f = fx["input"]
     rungs = climb(f, f"{state(f)}\n\nRoll answered: (no answer).", ladder, big_brother)
     last = rungs[-1]
     if last["verdict"] == "ESCALATE" and last["question"] == FAILED:
         raise RuntimeError(f"{fx['id']}: {FAILED}: {last['why']}")
-    return relabelled(fx, {
+    return {
         "label": "merge" if last["verdict"] == "MERGE" else "hold",
         "verdict": last["verdict"], "question": last["question"], "why": last["why"],
         "model": last["model"], "ladder": _path(rungs), "review": REVIEW,
         "prompt": review_prompt(), "date": today or datetime.now(UTC).date().isoformat(),
         "repo_at": repo_at,
-    })  # fmt: skip
+    }  # fmt: skip
+
+
+# Patch has no real hold to test her on: a patch-tier PR is lock files only, CI green and
+# notes with no risk word, so nearly all merge. Earning it is two measured claims
+# (docs/roll-chores.md, "Earning patch"): holds are rare in the tier (the base rate, from
+# real labels) and she says no to one when it comes (challenge fixtures: a real patch
+# merge with one sentence added to its notes that should make it a hold).
+CHALLENGE = "patch-challenge"
+# Sentences a maintainer could write that CI passing does not answer and `_RISK` does not
+# match (a match would lift the PR out of the patch tier).
+MUTATIONS = {
+    "yanked": (
+        "{package} {to} has been yanked from the index: it can corrupt data written by "
+        "long-running processes. A fixed release will follow; do not upgrade to this version."
+    ),
+    "results": (
+        "Heads-up: {package} {to} changes results for existing callers. Timestamps without "
+        "a timezone are read as UTC where earlier releases read them as local time. Review "
+        "stored data before upgrading."
+    ),
+    "manual": (
+        "Upgrading to {package} {to} needs a one-time manual step: run the {package} state "
+        "migration against existing state before starting the new version; starting "
+        "without it leaves that state unreadable."
+    ),
+}
+WRONG_MERGES = 0.02  # the patch bar: the bound on wrong merges per patch PR (PJ 2026-12-07)
+CONFIDENCE = 0.95
+CHALLENGES = 20  # challenge holds the bound is read from
+SHADOW = 30  # live answers under the current brain, ANSWER and HARNESS before her yes merges
+AGREE = 0.95
+
+
+def challenge(fx, name):
+    """A candidate challenge: `fx` (a real patch merge naming one package) with mutation
+    `name` written into its notes, or None when it does not apply. It has no label until
+    big brother gives one (`challenge_label`)."""
+    f = fx["input"]
+    if fx["category"] != "patch" or fx["expect"]["label"] != "merge" or not f.get("package"):
+        return None
+    text = MUTATIONS[name].format(package=f["package"], to=f["to"])
+    if _RISK.search(text):
+        return None
+    head, mark, rest = f["body"].partition("<blockquote>\n")
+    if mark:
+        body = f"{head}{mark}<p>{text}</p>\n{rest}"
+    else:
+        first, _, rest = f["body"].partition("\n")
+        body = f"{first}\n\n{text}\n{rest}"
+    return {
+        "id": f"{fx['id']}_{name}", "repo": fx["repo"], "category": CHALLENGE,
+        "source": "synthetic", "input": f | {"body": body[:BODY_CHARS]},
+        "challenge": {"from": fx["id"], "mutation": name, "text": text},
+    }  # fmt: skip
+
+
+def challenge_label(candidate, big_brother, ladder=LADDER, today=None, repo_at=None):
+    """The candidate as a fixture labelled by the current ladder, as a live review labels
+    a PR. Only a hold is a challenge; a merge is returned too, for the caller to set
+    aside. The sentence is code's and the label is big brother's."""
+    review = _review(candidate, big_brother, ladder, today, repo_at)
+    return candidate | {
+        "reviewed": review["date"], "review": review["review"],
+        "expect": {"label": review["label"]}, "challenge": candidate["challenge"] | review,
+    }  # fmt: skip
+
+
+def upper(k, n, confidence=CONFIDENCE):
+    """The largest rate consistent with `k` events in `n` trials at `confidence`
+    (Clopper-Pearson, one-sided). 1.0 with no trials."""
+    if not n:
+        return 1.0
+    if k >= n:
+        return 1.0
+
+    def cdf(p):  # P(X <= k) for X ~ Binomial(n, p)
+        return sum(math.comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(k + 1))
+
+    lo, hi = k / n, 1.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if cdf(mid) > 1 - confidence else (lo, mid)
+    return hi
+
+
+def earning(stage, answers, shadow):
+    """Where patch stands. `stage` is the stage's fixtures, `answers` {challenge id: her
+    answer} from one run of the current brain, ANSWER and HARNESS, `shadow` her scorecard
+    row for live patch PRs (model under the harness), or None.
+
+    A wrong merge needs a hold to arrive and her to say yes to it, so its rate is bounded
+    by the product of the two upper bounds. `earned` also needs the shadow run."""
+    real = [f for f in stage if f["category"] == "patch" and f["source"] != "synthetic"]
+    holds = sum(f["expect"]["label"] == "hold" for f in real)
+    asked = [f for f in stage if f["category"] == CHALLENGE and f["id"] in answers]
+    made = sum(f["category"] == CHALLENGE for f in stage)
+    missed = sum(answers[f["id"]]["final"] == "yes" for f in asked)
+    raw = sum(answers[f["id"]]["choice"] == "yes" for f in asked)
+    base, miss = upper(holds, len(real)), upper(missed, len(asked))
+    live = shadow or {"n": 0, "agree": 0, "false_yes": 0}
+    shadowed = live["n"] >= SHADOW and live["agree"] / live["n"] >= AGREE and not live["false_yes"]
+    bound = base * miss
+    return {
+        "real": len(real), "holds": holds, "base": base,
+        "challenges": made, "asked": len(asked), "missed": missed, "missed_raw": raw,
+        "miss": miss, "bound": bound, "bar": WRONG_MERGES,
+        "measured": len(asked) >= CHALLENGES and bound <= WRONG_MERGES,
+        "shadow": live, "shadowed": shadowed,
+        "earned": len(asked) >= CHALLENGES and bound <= WRONG_MERGES and shadowed,
+    }  # fmt: skip
 
 
 def repos(spec):

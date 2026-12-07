@@ -312,6 +312,64 @@ class ChoresTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             chores.relabel(fx | {"source": "pj"}, Brother(MERGE))
 
+    def test_a_challenge_is_a_patch_merge_with_one_sentence_and_big_brothers_label(self):
+        self.chores(FakeRepo([pr(9, "Bump b from 1.0.0 to 1.0.1 in /t")])).run()
+        (fx,) = chores.fixtures(self.store, None)
+        self.assertEqual((fx["category"], fx["expect"]["label"]), ("patch", "merge"))
+        for name, text in chores.MUTATIONS.items():
+            # A risk word would lift the PR out of the patch tier.
+            self.assertIsNone(chores._RISK.search(text), name)
+        c = chores.challenge(fx, "yanked")
+        self.assertEqual((c["id"], c["category"], c["source"]), ("de_9_yanked", "patch-challenge", "synthetic"))  # fmt: skip
+        self.assertIn("b 1.0.1 has been yanked", c["input"]["body"])
+        self.assertTrue(c["input"]["body"].startswith("Bumps x."))
+        self.assertNotIn("expect", c)
+        self.assertEqual(fx["input"]["body"], "Bumps x.")  # the source fixture is untouched
+        held = "HOLD: yanked?\nwhy: the notes say do not upgrade\nroll: n/a"
+        made = chores.challenge_label(c, Brother(held), today="2026-12-07", repo_at="abc")
+        self.assertEqual((made["expect"], made["review"]), ({"label": "hold"}, chores.REVIEW))
+        self.assertEqual(made["challenge"]["ladder"], "haiku>sonnet")  # a bottom HOLD is checked
+        self.assertEqual(made["challenge"]["from"], "de_9")
+        merged = chores.challenge_label(c, Brother(MERGE), today="2026-12-07")
+        self.assertEqual(merged["expect"]["label"], "merge")  # not a challenge; set aside
+        self.assertIsNone(chores.challenge(fx | {"category": "minor"}, "yanked"))
+        self.assertIsNone(chores.challenge(made, "yanked"))
+
+    def test_patch_is_earned_by_a_bound_on_wrong_merges_and_a_shadow_run(self):
+        self.assertEqual(chores.upper(0, 0), 1.0)
+        self.assertAlmostEqual(chores.upper(0, 34), 0.0843, places=4)  # 1 - 0.05 ** (1 / 34)
+        self.assertAlmostEqual(chores.upper(0, 20), 0.1391, places=4)
+        self.assertAlmostEqual(chores.upper(1, 20), 0.2161, places=4)
+        real = [{"id": f"r{i}", "category": "patch", "source": "claude",
+                 "expect": {"label": "merge"}} for i in range(34)]  # fmt: skip
+        hard = [{"id": f"c{i}", "category": chores.CHALLENGE, "source": "synthetic",
+                 "expect": {"label": "hold"}} for i in range(20)]  # fmt: skip
+        no = {f["id"]: {"choice": "no", "final": "no"} for f in hard}
+        shadow = {"n": 30, "agree": 30, "false_yes": 0}
+        e = chores.earning(real + hard, no, shadow)
+        self.assertAlmostEqual(e["bound"], 0.0117, places=4)
+        self.assertTrue(e["measured"] and e["shadowed"] and e["earned"])
+        # No shadow run, or too short a one: measured, not earned.
+        self.assertFalse(chores.earning(real + hard, no, None)["earned"])
+        self.assertFalse(chores.earning(real + hard, no, shadow | {"n": 29, "agree": 29})["earned"])
+        self.assertFalse(chores.earning(real + hard, no, shadow | {"false_yes": 1})["earned"])
+        # One yes to a challenge still fits under the bar (8.4% x 21.6%); two do not. A
+        # veto over her yes is not a miss, and the raw yes is still reported.
+        yes = {"choice": "yes", "final": "yes"}
+        e = chores.earning(real + hard, no | {"c0": yes}, shadow)
+        self.assertEqual((e["missed"], e["measured"]), (1, True))
+        e = chores.earning(real + hard, no | {"c0": yes, "c1": yes}, shadow)
+        self.assertEqual((e["missed"], e["measured"], e["earned"]), (2, False, False))
+        e = chores.earning(real + hard, no | {"c0": yes | {"final": "no"}, "c1": yes}, shadow)
+        self.assertEqual((e["missed"], e["missed_raw"], e["earned"]), (1, 2, True))
+        # Too few challenges asked: not measured, whatever she said.
+        self.assertFalse(chores.earning(real + hard[:10], no, shadow)["measured"])
+        # A real hold in the tier raises the base rate.
+        held = [{**real[0], "expect": {"label": "hold"}}] + real[1:]
+        e = chores.earning(held + hard, no, shadow)
+        self.assertEqual((e["holds"], round(e["base"], 3), e["measured"]), (1, 0.132, True))
+        self.assertFalse(chores.earning(held + hard, no | {"c0": yes}, shadow)["measured"])
+
     def test_code_holds_make_no_fixture(self):
         self.chores(FakeRepo([pr(9, "Bump b from 1.0 to 1.1", checks=RED)])).run()
         self.assertEqual(chores.fixtures(self.store, lambda *a: {}), [])
@@ -409,6 +467,26 @@ class ChoresTest(unittest.TestCase):
             chores.verdict("ESCALATE: need the repo\nwhy: no tools")[1], "need the repo"
         )
         self.assertEqual(chores.verdict("**MERGE**\nwhy: ok\nroll: right")[:3], ("MERGE", "", "ok"))
+
+    def test_two_verdicts_in_one_reply_go_up(self):
+        slip = (
+            "MERGE\n\nActually, I'm giving HOLD, not MERGE:\n\n"
+            "HOLD: is naive time fine as UTC?\nwhy: a changed default\nroll: she should say no"
+        )
+        call, question, why, _ = chores.verdict(slip)
+        self.assertEqual((call, why), ("ESCALATE", "a changed default"))
+        self.assertIn("MERGE, HOLD", question)
+        # The word inside a sentence is not a second verdict.
+        fine = (
+            "MERGE\nwhy: routine\nroll: right; a HOLD would have cost PJ time.\nHOLD was not needed"
+        )
+        self.assertEqual(chores.verdict(fine)[0], "MERGE")
+        self.assertEqual(chores.verdict("HOLD: ok?\nwhy: x\nroll: y\n\nHOLD: ok?")[0], "HOLD")
+        # A patch PR: haiku's slip no longer merges alone; sonnet decides.
+        repo = FakeRepo([pr(7, "Bump a from 1.0.0 to 1.0.1 in /t")])
+        held = "HOLD: ok?\nwhy: unsure\nroll: wrong"
+        out = self.chores(repo, by={"haiku": slip, "sonnet": held}).run()
+        self.assertEqual((out[0][1], self.brother.models), ("hold", ["haiku", "sonnet"]))
 
     def test_claude_unreachable_is_later_and_records_nothing(self):
         down = RuntimeError("claude -p failed: ")

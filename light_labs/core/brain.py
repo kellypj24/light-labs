@@ -160,6 +160,8 @@ class ClaudeCLI:
             proc = subprocess.run(
                 cmd + [user],
                 cwd=self.cwd or empty,
+                # `claude -p` reads its stdin into the prompt: never the caller's.
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=self.timeout,
