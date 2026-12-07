@@ -50,12 +50,15 @@ the scorecard and the calibration pairs keep answers to different prompts apart.
 ## The harness, and what is kept apart from it
 
 A one-token answer does not weigh a line of evidence against a rule. Where a fact code
-already reads decides the matter, code decides it (`chores.veto`):
+already reads decides the matter, code decides it (`chores.veto`, `HARNESS` 2):
 
 | Veto | Fact |
 |---|---|
 | Action not run | A workflow that uses the bumped Action did not run on this PR (`facts.unrun`). |
-| Terraform provider above a patch | CI tests providers against a mock. |
+
+`HARNESS` 1 also vetoed a Terraform provider above a patch (CI tests providers against a
+mock). It was written from two holds made under `REVIEW` 1 that `REVIEW` 4 relabelled
+to merge, and was dropped 2026-12-07.
 
 A veto turns a yes into a no and never the reverse. It is recorded beside her answer,
 never over it, so the model and the harness can each be scored alone and a later model

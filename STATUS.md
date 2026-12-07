@@ -69,11 +69,12 @@ _Updated 2026-12-06._
   one hold, an Action whose workflow did not run, which her evidence line states. With
   one hold the stage measures agreement on merges and nothing about false yeses. No
   tier is earned.
-  Two code vetoes sit over her yes (`chores.veto`, `HARNESS` 1): a workflow using the
-  Action did not run; a Terraform provider above a patch. Against the relabelled stage
-  the Action veto stops her yes on the one hold and on one merge; the Terraform veto
-  stops three merges and no hold (the two holds it was written from, data-engineering
-  #275 and #363, relabelled to merge). Her own answer is never rewritten: `veto` and
+  One code veto sits over her yes (`chores.veto`, `HARNESS` 2): a workflow using the
+  Action did not run. Against the relabelled stage it stops her yes on the one hold and
+  on one merge. `HARNESS` 1 also vetoed a Terraform provider above a patch; the two
+  holds it was written from (data-engineering #275, #363) relabelled to merge, so it
+  stopped three merges and no hold, and was dropped 2026-12-07 (PJ). Her own answer is
+  never rewritten: `veto` and
   `final` are recorded beside it, the stage and calibration score the model alone, and
   each record keeps what she read and the lab commit (docs/roll-chores.md, "The
   harness"). The scorecard is per brain and prompt, one row per PR; a review Claude
@@ -264,11 +265,10 @@ _Updated 2026-12-06._
 - Roll earning minor and major: the stage has 1 hold label after the relabel. Proposed:
   no tier is earned below 10 hold labels made under the current `REVIEW`, sourced from
   new reviews and other repos' history. Not agreed.
-- The 8 relabels: opus merged a major Action bump whose workflow CI did not run
-  (data-engineering #242), and sonnet merged two Terraform provider minors tested
-  against a mock (#275, #363). PJ to confirm or overrule; an overrule is a `pj` label.
-- The Terraform veto has no hold behind it now. Proposed: drop it (`HARNESS` 2) if PJ
-  confirms #275 and #363 as merges. Not agreed.
+- The 8 relabels stand (PJ 2026-12-07, without reading each). The two a second look
+  would most likely change: data-engineering #242 (opus merged a major Action bump whose
+  workflow CI did not run) and #275, #363 (Terraform provider minors tested against a
+  mock). An overrule becomes a `pj` label.
 - Dependabot PR #58 (dbt-core 1.12.6, dev only; no security alerts open).
 - Eval storage: keep results indefinitely under `var/evals/<stage>/<run_id>.*` (today
   flat, ~4 MB) and prune `var/evals/cache/` (17 MB, rebuildable) past 30 days? Proposed,

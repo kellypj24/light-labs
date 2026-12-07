@@ -476,24 +476,21 @@ class ChoresTest(unittest.TestCase):
         no = chores.answer(Roll(0.1), {**f, "unrun": []})
         self.assertEqual((no["choice"], no["veto"], no["final"]), ("no", None, "no"))
 
-        def provider(title):
-            return chores.facts(pr(6, title, files=("infra/.terraform.lock.hcl",)))
-
-        self.assertIn("Terraform", chores.veto(provider("Bump a/b from 2.1.0 to 2.2.0 in /infra")))
-        self.assertIsNone(chores.veto(provider("Bump a/b from 2.1.0 to 2.1.1 in /infra")))
-
     def test_scorecard_scores_the_model_and_the_model_under_the_harness(self):
-        held = "HOLD: ok?\nwhy: mocked\nroll: wrong"
-        p = pr(6, "Bump a/b from 2.1.0 to 2.2.0 in /infra", files=("infra/.terraform.lock.hcl",))
-        self.chores(FakeRepo([p]), raw=held).run()
-        (item,) = self.store.pending()
-        self.assertEqual((item["roll"]["choice"], item["roll"]["final"]), ("yes", "no"))
-        card = chores.scorecard(self.store)
-        alone, harnessed = card[WHO]["minor"], card[f"{WHO} + harness {chores.HARNESS}"]["minor"]
-        self.assertEqual((alone["agree"], alone["false_yes"]), (0, 1))
-        self.assertEqual((harnessed["agree"], harnessed["false_yes"]), (1, 0))
-        p["headRefOid"] = "rebased"
-        dry = self.chores(FakeRepo([p]), apply=False).run()
+        held = "HOLD: ok?\nwhy: not run\nroll: wrong"
+        p = pr(6, "Bump actions/x from 4 to 5", files=(".github/workflows/weekly.yml",))
+        found = {"lines": [], "unrun": ["weekly.yml"]}
+        with mock.patch.object(chores.evidence, "findings", return_value=found):
+            self.chores(FakeRepo([p]), raw=held).run()
+            (item,) = self.store.pending()
+            self.assertEqual((item["roll"]["choice"], item["roll"]["final"]), ("yes", "no"))
+            card = chores.scorecard(self.store)
+            alone = card[WHO]["major"]
+            harnessed = card[f"{WHO} + harness {chores.HARNESS}"]["major"]
+            self.assertEqual((alone["agree"], alone["false_yes"]), (0, 1))
+            self.assertEqual((harnessed["agree"], harnessed["false_yes"]), (1, 0))
+            p["headRefOid"] = "rebased"
+            dry = self.chores(FakeRepo([p]), apply=False).run()
         self.assertIn("roll yes 0.90 (vetoed)", dry[0][2])
 
     def test_a_grouped_pr_lists_its_packages_and_its_largest_jump(self):

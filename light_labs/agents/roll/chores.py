@@ -77,7 +77,9 @@ QUESTION = (
 ANSWER = 2
 # The rules code puts over her yes (`veto`). Bump when one changes: the model's answer and
 # the harness around it are recorded apart, so each can be scored alone.
-HARNESS = 1
+# 1: Action not run; Terraform provider above a patch. 2 (2026-12-07): Action not run. The
+# Terraform veto came from two REVIEW 1 holds that REVIEW 4 relabelled to merge.
+HARNESS = 2
 GUIDE = """You are deciding whether a Dependabot PR can merge with no human review. CI has
 already passed with the new version installed. Answer yes when the bump is routine for
 this repo, no when a person has to look.
@@ -309,12 +311,10 @@ def review_of(item):
 
 def veto(f):
     """Why code turns a yes into a no, or None. Facts the evidence already holds and a
-    one-token answer does not weigh: both were holds she said yes to with the line in
-    front of her (light-labs #172, data-engineering #363). A veto never makes a no a yes."""
+    one-token answer does not weigh: a hold she said yes to with the line in front of her
+    (light-labs #172). A veto never makes a no a yes."""
     if f.get("unrun"):
         return f"a workflow that uses the action did not run on this PR: {', '.join(f['unrun'])}"
-    if evidence.kind(f.get("files")) == "terraform" and f.get("jump") != "patch":
-        return "a Terraform provider above a patch: CI tests it against a mock"
     return None
 
 
