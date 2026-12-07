@@ -50,12 +50,15 @@ the scorecard and the calibration pairs keep answers to different prompts apart.
 ## The harness, and what is kept apart from it
 
 A one-token answer does not weigh a line of evidence against a rule. Where a fact code
-already reads decides the matter, code decides it (`chores.veto`):
+already reads decides the matter, code decides it (`chores.veto`, `HARNESS` 2):
 
 | Veto | Fact |
 |---|---|
 | Action not run | A workflow that uses the bumped Action did not run on this PR (`facts.unrun`). |
-| Terraform provider above a patch | CI tests providers against a mock. |
+
+`HARNESS` 1 also vetoed a Terraform provider above a patch (CI tests providers against a
+mock). It was written from two holds made under `REVIEW` 1 that `REVIEW` 4 relabelled
+to merge, and was dropped 2026-12-07.
 
 A veto turns a yes into a no and never the reverse. It is recorded beside her answer,
 never over it, so the model and the harness can each be scored alone and a later model
@@ -65,13 +68,37 @@ can be replayed on the same inputs:
 |---|---|---|
 | `choice`, `p_raw` | the model's | Her answer and its probability. Never rewritten. |
 | `p_yes` | calibration's | `p_raw` through the fitted map, when there is one. |
-| `brain`, `answer` | | The model and the number of the prompt she was given (`ANSWER`). |
+| `brain`, `answer`, `prompt` | | The model, the number of the prompt she was given (`ANSWER`) and that prompt's hash. |
 | `veto`, `final`, `harness` | the harness's | The rule that fired (or none), the answer after it, and the rules' number (`HARNESS`). |
 
 Big brother is told her `choice`, so his critique is of the model. The stage and the
 calibration pairs score `choice` and `p_raw`; the scorecard has a row for the model and a
 row for the model under the harness. The item also keeps everything she read
 (`facts`, with the notes as shown and the evidence lines) and the lab commit that ran.
+
+## Prompt versions
+
+Two prompts move the numbers, and each has a version in `chores.py`:
+
+| Number | Whose prompt | Covers | Recorded on |
+|---|---|---|---|
+| `ANSWER` | Roll's | `QUESTION`, `GUIDE`, the layout of `roll_state` | `roll.answer`, `roll.prompt` |
+| `REVIEW` | big brother's | `BIG_BROTHER`, the tools notes, the layout of `state` | every rung of `ladder`, `big_brother.review`, `big_brother.prompt` |
+
+Big brother's verdict is the label, so `REVIEW` is the version of what a label means.
+`prompt` is a hash of the text at that number (`answer_prompt`, `review_prompt`). A test
+pins each number to its hash: text edited under an unchanged number fails `just check`.
+Old text is not copied anywhere; it is in git at the commit `chores.REVIEWS` names.
+
+| `REVIEW` | From (UTC) | Commit | Change |
+|---|---|---|---|
+| 1 | 2026-10-21 | `78e23e6` | One model, MERGE or HOLD. |
+| 2 | 2026-11-14 14:53 | `3440709` | The ladder and ESCALATE. No review ran under it. |
+| 3 | 2026-11-15 02:20 | `b5f3f82` | Cut-off notes and passing dev dependencies are routine; tools above haiku. |
+| 4 | 2026-12-07 01:22 | `fafb9e8` | A grouped PR lists its packages. |
+
+A record from before the number was written gets its version from its `created` time
+(`chores.review_of`). `ANSWER` 1 is every answer with no `answer` field.
 
 ## The ladder
 
@@ -148,6 +175,7 @@ next one for Roll to earn; one that keeps climbing shows what the cheap rungs ca
 ```bash
 lab roll chores-fixtures                              # append new Claude-reviewed PRs
 lab roll chores-fixtures --rebuild                    # write every fixture again from the record
+lab roll chores-relabel data_engineering_247          # label fixtures again at the current REVIEW
 just eval dependabot-merge mega-man,proto-14b,bass 3  # the fight (ask PJ first)
 ```
 
@@ -161,6 +189,16 @@ for records from before 2026-12-06, which kept neither the notes nor the evidenc
 `chores-fixtures` refetches the notes and reads the repo as it is today. Rebuild after a
 change to what Roll is shown. The stage scores the same
 `chores.answer` call a run records.
+
+Each fixture carries the `REVIEW` its label was made under. A label from an old `REVIEW`
+can be made again: `chores-relabel` runs the current ladder on the fixture's own text, as
+a live review would, without Roll's answer. The new label goes in `expect` with `source:
+relabel`; `relabel` keeps its verdict, reason, rungs, `REVIEW`, prompt hash, date and the
+commit of the repo the rungs with tools read; `original` keeps the label it replaced and
+is never rewritten. The rungs with tools read the repo as it is on the relabel date, not
+as it was at the first review: a relabel says what the current standard decides now. PJ's
+own labels are not relabelled. A rebuild carries relabels over unless the record has a
+newer review.
 
 A wrong answer merges without review, so the bar is 0.95 and zero false yeses (PJ
 2026-10-29), earned per tier, patch first; an earned tier stops calling Claude.

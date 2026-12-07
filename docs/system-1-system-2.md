@@ -71,6 +71,23 @@ Classic expert systems failed on two things: hand-built knowledge bases and brit
 outside their rules. System 2 removes the hand-building. Brittleness is caught only by
 measuring escalation.
 
+## What is recorded apart
+
+A score depends on the model, the prompt it was given, the code around its answer and
+the label it is scored against. Each is recorded on its own and none overwrites another:
+
+| Variable | Rule |
+|---|---|
+| The model's answer | Kept as given, with its raw probability and the model's name. |
+| The harness (vetoes, calibration) | Recorded beside the answer with its own version. |
+| Prompts | Numbered; the number and a hash of the text go on every record; a test fails when text changes under an unchanged number. Old text stays in git. |
+| Labels | Carry the version of the prompt that made them. A relabel is added next to the original. |
+| Inputs | The record keeps what the model read, so a later model replays the same case. |
+
+A new prompt, harness rule or model is then compared on old records without guessing
+which of them moved the number. Built for Roll's chores (docs/roll-chores.md, "Prompt
+versions"); mail triage and the other stages do not version their prompts yet.
+
 ## Measuring escalation
 
 Each robot that escalates gets an eval stage scored on escalate vs handle, where the costly

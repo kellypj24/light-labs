@@ -50,27 +50,36 @@ _Updated 2026-12-06._
   airbyte provider 1.3): opus pushed `86f1908`, CI green, waiting on PJ's Merge tap.
 - data-engineering Dependabot backlog is Roll's chores training set: the daily run works
   it down (one merge per directory per run, 10 a day); each run grows the record, `lab roll chores-fixtures`
-  turns it into the `dependabot-merge` stage, rebuilt 2026-12-06: 106 fixtures, 9 holds
-  (5 of them from 2026-10-21, before the prompt said cut notes are normal).
+  turns it into the `dependabot-merge` stage, rebuilt 2026-12-06: 106 fixtures. 9 were
+  holds; 8 of those were made under big brother's first prompt (`REVIEW` 1: 6 on
+  2026-10-21, 2 on 2026-11-08) and were relabelled 2026-12-06 by the current ladder
+  (`lab roll chores-relabel`, `REVIEW` 4). All 8 came back merge, originals kept on the
+  fixture. The stage now has 105 merges and 1 hold (light-labs #172).
+- Prompts are versioned (docs/roll-chores.md, "Prompt versions"): `ANSWER` for Roll's,
+  `REVIEW` for big brother's, each on every record with a hash of the text, each pinned
+  by a test. Labels carry the `REVIEW` that made them. The rule is in
+  docs/system-1-system-2.md, "What is recorded apart"; chores only so far.
 - Roll's chores answer, read against the record 2026-12-06 (84 PRs on `qwen2.5:14b`, 80
   merged, 4 held): raw p was 0 or 1 with AUC 0.50 against Claude, and every patch PR
   merged, so a constant yes would pass the patch bar. Her prompt is now her own
   (`chores.ANSWER` 2): rules, the PR, and evidence code reads from the repo
-  (`evidence.py`, docs/roll-chores.md "What Roll reads"). Replayed on the
-  stage 2026-12-06 (`qwen2.5:14b`, 106 fixtures, old prompt against new): yes on merges
-  41 of 97 before, 88 of 97 now; yes on holds 3 of 9 before, 7 of 9 now. She agrees far
-  more and is wrong on more holds: of the three made under the current big-brother
-  prompt she says yes to two (a Terraform provider with mocked CI; an Action whose
-  workflow did not run, which her evidence line states). Patch since 2026-11-08: 29 of
-  29, with no hold to test her on. No tier is earned.
-  Two code vetoes sit over her yes (`chores.veto`, `HARNESS` 1): a workflow using the
-  Action did not run; a Terraform provider above a patch. On the stage they take her
-  yes on current-prompt holds from 2 of 3 to 0 of 3 and cost 3 of 97 merges; they were
-  found on the holds they are scored on. Her own answer is never rewritten: `veto` and
+  (`evidence.py`, docs/roll-chores.md "What Roll reads"). Replayed on the stage
+  2026-12-06 (`qwen2.5:14b`, 106 fixtures) and scored against the relabelled stage: yes
+  on 94 of 105 merges (patch 34 of 34, minor 33 of 35, major 27 of 36) and yes on the
+  one hold, an Action whose workflow did not run, which her evidence line states. With
+  one hold the stage measures agreement on merges and nothing about false yeses. No
+  tier is earned.
+  One code veto sits over her yes (`chores.veto`, `HARNESS` 2): a workflow using the
+  Action did not run. Against the relabelled stage it stops her yes on the one hold and
+  on one merge. `HARNESS` 1 also vetoed a Terraform provider above a patch; the two
+  holds it was written from (data-engineering #275, #363) relabelled to merge, so it
+  stopped three merges and no hold, and was dropped 2026-12-07 (PJ). Her own answer is
+  never rewritten: `veto` and
   `final` are recorded beside it, the stage and calibration score the model alone, and
-  each record keeps what she read and the lab commit (docs/roll-chores.md, "The harness"). The scorecard is per brain and prompt, one row per PR; a review
-  Claude never answered is `later` and no label. The fitted `chores-merge` map goes at
-  the next calibration run (answers to the old prompt are no longer pairs).
+  each record keeps what she read and the lab commit (docs/roll-chores.md, "The
+  harness"). The scorecard is per brain and prompt, one row per PR; a review Claude
+  never answered is `later` and no label. The fitted `chores-merge` map goes at the
+  next calibration run (answers to the old prompt are no longer pairs).
 - Claude Code usage lands in `raw.claude_records` daily and feeds the `mart_claude_*`
   marts; credentials are redacted on ingest (#70).
 - Morning brief: `lab brief` (docs/brief.md), Rush's chat at 07:50 with his three oldest
@@ -253,9 +262,13 @@ _Updated 2026-12-06._
 - Roll earning patch: every patch PR in the record merged, so the fight cannot tell her
   from a constant yes. Proposed: two weeks of "would have merged" in shadow, then her yes
   merges and her no goes to haiku. Not agreed.
-- Roll earning minor and major: 4 holds in 84 PRs. Proposed: no tier is earned below 10
-  hold labels, with more sourced from the 2026-10-21 holds once PJ has labelled them and
-  from other repos' history. Not agreed.
+- Roll earning minor and major: the stage has 1 hold label after the relabel. Proposed:
+  no tier is earned below 10 hold labels made under the current `REVIEW`, sourced from
+  new reviews and other repos' history. Not agreed.
+- The 8 relabels stand (PJ 2026-12-07, without reading each). The two a second look
+  would most likely change: data-engineering #242 (opus merged a major Action bump whose
+  workflow CI did not run) and #275, #363 (Terraform provider minors tested against a
+  mock). An overrule becomes a `pj` label.
 - Dependabot PR #58 (dbt-core 1.12.6, dev only; no security alerts open).
 - Eval storage: keep results indefinitely under `var/evals/<stage>/<run_id>.*` (today
   flat, ~4 MB) and prune `var/evals/cache/` (17 MB, rebuildable) past 30 days? Proposed,

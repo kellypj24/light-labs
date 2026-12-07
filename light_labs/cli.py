@@ -819,7 +819,7 @@ def cmd_roll(args):
     from light_labs.agents import roll
     from light_labs.agents.roll import inbox
 
-    if args.cmd in ("chores", "scorecard", "chores-fixtures"):
+    if args.cmd in ("chores", "scorecard", "chores-fixtures", "chores-relabel"):
         return roll_chores(args)
     if not roll.TELEGRAM_CHAT:
         sys.exit("ROLL_TELEGRAM_CHAT is not set")
@@ -877,6 +877,59 @@ def roll_keep(args, bot, roll):
     print(text)
 
 
+def _chores_stage():
+    return config.REPO / "evals" / "stages" / "dependabot-merge.yaml"
+
+
+def _chores_checkouts(chores):
+    """{owner/name: checkout} for the repos in ROLL_CHORES_REPOS."""
+    from light_labs.agents import roll
+    from light_labs.gitops import Repo
+
+    out = {}
+    for checkout, _ in chores.repos(roll.CHORES_REPOS):
+        name = Repo(checkout).gh_json("repo", "view", "--json", "nameWithOwner")
+        out[name["nameWithOwner"]] = checkout
+    return out
+
+
+def _stage_fixture(line):
+    """The fixture on a stage file's line (one JSON object per line), or None."""
+    return json.loads(line.strip()[2:]) if line.startswith("  - {") else None
+
+
+def roll_chores_relabel(chores, ids):
+    """Label the named dependabot-merge fixtures again at the current REVIEW
+    (chores.relabel). The label each had is kept in `original`. Written after each one,
+    so a stopped run keeps what it finished."""
+    from light_labs.gitops import Repo
+
+    path = _chores_stage()
+    lines = path.read_text().splitlines(keepends=True)
+    checkouts = _chores_checkouts(chores)
+    todo = set(ids)
+    for n, line in enumerate(lines):
+        fx = _stage_fixture(line)
+        if not fx or fx["id"] not in todo:
+            continue
+        todo.discard(fx["id"])
+        checkout = checkouts.get(fx.get("repo"))
+        if checkout is None:
+            sys.exit(f"{fx['id']}: {fx.get('repo')} is not in ROLL_CHORES_REPOS")
+        at = Repo(checkout).git("rev-parse", "--short", "HEAD").strip()
+        try:
+            new = chores.relabel(fx, chores.big_brother(checkout), repo_at=at)
+        except (RuntimeError, ValueError) as e:
+            sys.exit(f"roll chores-relabel: {e}")
+        lines[n] = f"  - {json.dumps(new, ensure_ascii=False)}\n"
+        path.write_text("".join(lines))
+        r = new["relabel"]
+        print(f"{fx['id']}: {new['original']['label']} (review {new['original']['review']}) -> "
+              f"{r['label']} (review {r['review']}, {r['ladder']}): {r['question'] or r['why']}")  # fmt: skip
+    if todo:
+        sys.exit(f"no such fixture: {', '.join(sorted(todo))}")
+
+
 def roll_chores_fixtures(store, chores, rebuild=False):
     """Append the record's new Claude-reviewed PRs to the dependabot-merge stage; with
     `rebuild`, write every fixture again from the record (a PR reviewed again since has a
@@ -884,20 +937,18 @@ def roll_chores_fixtures(store, chores, rebuild=False):
     import re
     from collections import Counter
 
-    from light_labs.agents import roll
     from light_labs.agents.roll import evidence
     from light_labs.gitops import Repo
 
     gh = Repo(config.REPO)
-    path = config.REPO / "evals" / "stages" / "dependabot-merge.yaml"
+    path = _chores_stage()
     text = path.read_text()
+    # A relabel is not in Roll's record; a rebuild carries it over from the file.
+    relabels = {fx["id"]: fx for fx in map(_stage_fixture, text.splitlines()) if fx}
     if rebuild:
         text = text[: text.index("\nfixtures:\n")] + "\nfixtures:\n"
     known = set(re.findall(r'"id": "([^"]+)"', text))
-    checkouts = {}
-    for checkout, _ in chores.repos(roll.CHORES_REPOS):
-        name = Repo(checkout).gh_json("repo", "view", "--json", "nameWithOwner")
-        checkouts[name["nameWithOwner"]] = checkout
+    checkouts = _chores_checkouts(chores)
 
     def view(repo, number):
         return gh.gh_json("pr", "view", str(number), "-R", repo, "--json", "body,statusCheckRollup")
@@ -905,7 +956,7 @@ def roll_chores_fixtures(store, chores, rebuild=False):
     def found(repo, f):
         return evidence.findings(checkouts.get(repo), {**f, "head": None})
 
-    made = chores.fixtures(store, view, known, found)
+    made = chores.fixtures(store, view, known, found, relabels)
     # One JSON object per line is valid YAML and keeps each PR's long notes on one line.
     lines = "".join(f"  - {json.dumps(fx, ensure_ascii=False)}\n" for fx in made)
     path.write_text(text.rstrip("\n") + "\n" + lines)
@@ -923,6 +974,8 @@ def roll_chores(args):
     store = Store(roll.HOME)
     if args.cmd == "chores-fixtures":
         return roll_chores_fixtures(store, chores, args.rebuild)
+    if args.cmd == "chores-relabel":
+        return roll_chores_relabel(chores, args.ids)
     if args.cmd == "scorecard":
         print(f"{'tier':6} {'n':>4} {'agree':>6} {'false yes':>10} {'PJ overruled':>13} "
               f"{'calls':>6}  settled by")  # fmt: skip
@@ -1417,6 +1470,10 @@ def parser():
     fixtures_p.add_argument(
         "--rebuild", action="store_true", help="write every fixture again from the record"
     )
+    relabel_p = rocmd.add_parser(
+        "chores-relabel", help="label dependabot-merge fixtures again at the current REVIEW"
+    )
+    relabel_p.add_argument("ids", nargs="+", help="fixture ids, e.g. data_engineering_247")
     google_p = sub.add_parser("google", help="robots' Google sign-ins (Gmail, Calendar)")
     gocmd = google_p.add_subparsers(dest="cmd", required=True)
     for name, text in (
