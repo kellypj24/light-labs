@@ -899,7 +899,7 @@ def _stage_fixture(line):
     return json.loads(line.strip()[2:]) if line.startswith("  - {") else None
 
 
-def roll_chores_relabel(chores, ids):
+def roll_chores_relabel(chores, ids, challenges=False, ladder=None):
     """Label the named dependabot-merge fixtures again at the current REVIEW
     (chores.relabel). The label each had is kept in `original`. Written after each one,
     so a stopped run keeps what it finished."""
@@ -909,6 +909,13 @@ def roll_chores_relabel(chores, ids):
     lines = path.read_text().splitlines(keepends=True)
     checkouts = _chores_checkouts(chores)
     todo = set(ids)
+    if challenges:
+        fixtures = [fx for fx in map(_stage_fixture, lines) if fx]
+        todo |= {  # the ones not yet labelled at this REVIEW, so a stopped run resumes
+            fx["id"] for fx in fixtures
+            if fx["category"] == chores.CHALLENGE and fx["review"] != chores.REVIEW
+        }  # fmt: skip
+    rungs = tuple(ladder.split(",")) if ladder else chores.LADDER
     for n, line in enumerate(lines):
         fx = _stage_fixture(line)
         if not fx or fx["id"] not in todo:
@@ -919,7 +926,7 @@ def roll_chores_relabel(chores, ids):
             sys.exit(f"{fx['id']}: {fx.get('repo')} is not in ROLL_CHORES_REPOS")
         at = Repo(checkout).git("rev-parse", "--short", "HEAD").strip()
         try:
-            new = chores.relabel(fx, chores.big_brother(checkout), repo_at=at)
+            new = chores.relabel(fx, chores.big_brother(checkout), ladder=rungs, repo_at=at)
         except (RuntimeError, ValueError) as e:
             sys.exit(f"roll chores-relabel: {e}")
         lines[n] = f"  - {json.dumps(new, ensure_ascii=False)}\n"
@@ -947,7 +954,7 @@ def _jsonl(path):
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-def roll_chores_challenge_make(chores, want):
+def roll_chores_challenge_make(chores, want, only=None):
     """Label challenge candidates (chores.challenge) with the current ladder until the
     stage holds `want` of them. A hold joins the stage; every labelled candidate, kept or
     not, is appended to var/roll/challenges/labelled.jsonl, so a later run skips it."""
@@ -955,9 +962,12 @@ def roll_chores_challenge_make(chores, want):
 
     stage, log = _chores_stage(), _challenge_dir() / "labelled.jsonl"
     fixtures = _stage_fixtures()
-    have = sum(fx["category"] == chores.CHALLENGE for fx in fixtures)
+    have = sum(
+        fx["category"] == chores.CHALLENGE and fx["expect"]["label"] == "hold" for fx in fixtures
+    )
     seen = {fx["id"] for fx in fixtures} | {c["id"] for c in _jsonl(log)}
-    checkouts, names = _chores_checkouts(chores), list(chores.MUTATIONS)
+    checkouts = _chores_checkouts(chores)
+    names = only.split(",") if only else list(chores.MUTATIONS)
     sources = [fx for fx in fixtures if fx["category"] == "patch"]
     # One mutation per source on the first pass, the next one on the second, and so on.
     for n, fx in ((n + k, fx) for k in range(len(names)) for n, fx in enumerate(sources)):
@@ -993,7 +1003,10 @@ def roll_chores_challenge_answer(chores, force=""):
     from light_labs.core import heavy
     from light_labs.core.brain import brain_for
 
-    todo = [fx for fx in _stage_fixtures() if fx["category"] == chores.CHALLENGE]
+    todo = [
+        fx for fx in _stage_fixtures()
+        if fx["category"] == chores.CHALLENGE and fx["expect"]["label"] == "hold"
+    ]  # fmt: skip
     brain = brain_for(roll.CHORES_BRAIN, source="roll/chores")
     run = datetime.now(UTC).isoformat(timespec="seconds")
     try:
@@ -1029,6 +1042,8 @@ def roll_earning(store, chores):
     print(f"  challenge holds      yes to {e['missed']} of {e['asked']} asked "
           f"({e['missed_raw']} before the harness; {e['challenges']} in the stage, "
           f"{chores.CHALLENGES} needed): at most {e['miss']:.1%}")  # fmt: skip
+    for name, (yes, n) in sorted(e["by"].items()):
+        print(f"    {name:18} yes to {yes} of {n}")
     print(f"  wrong merges         at most {e['bound']:.2%} of patch PRs at "
           f"{chores.CONFIDENCE:.0%} confidence; bar {e['bar']:.0%}: "
           f"{'met' if e['measured'] else 'not met'}")  # fmt: skip
@@ -1084,11 +1099,11 @@ def roll_chores(args):
     if args.cmd == "chores-fixtures":
         return roll_chores_fixtures(store, chores, args.rebuild)
     if args.cmd == "chores-relabel":
-        return roll_chores_relabel(chores, args.ids)
+        return roll_chores_relabel(chores, args.ids, args.challenges, args.ladder)
     if args.cmd == "chores-challenge":
         if args.answer:
             return roll_chores_challenge_answer(chores, args.force)
-        return roll_chores_challenge_make(chores, args.make)
+        return roll_chores_challenge_make(chores, args.make, args.mutations)
     if args.cmd == "earning":
         return roll_earning(store, chores)
     if args.cmd == "scorecard":
@@ -1588,13 +1603,16 @@ def parser():
     relabel_p = rocmd.add_parser(
         "chores-relabel", help="label dependabot-merge fixtures again at the current REVIEW"
     )
-    relabel_p.add_argument("ids", nargs="+", help="fixture ids, e.g. data_engineering_247")
+    relabel_p.add_argument("ids", nargs="*", help="fixture ids, e.g. data_engineering_247")
+    relabel_p.add_argument("--challenges", action="store_true", help="every patch challenge")
+    relabel_p.add_argument("--ladder", metavar="MODELS", help="rungs to ask, e.g. opus")
     challenge_p = rocmd.add_parser(
         "chores-challenge", help="patch challenge fixtures: make them, or have Roll answer them"
     )
     challenge_p.add_argument(
         "--make", type=int, default=20, metavar="N", help="label candidates until the stage has N"
     )
+    challenge_p.add_argument("--mutations", metavar="NAMES", help="only these sentences")
     challenge_p.add_argument("--answer", action="store_true", help="Roll answers the challenges")
     challenge_p.add_argument("--force", default="", metavar="REASON", help="skip the preflight")
     rocmd.add_parser("earning", help="where Roll stands on earning the patch tier")

@@ -75,17 +75,26 @@ _Updated 2026-12-06._
   (real patch merges with one hold-worthy sentence added, labelled by the ladder), then
   30 live shadow answers, then audited merges with rollback. Built: challenges, bound,
   shadow count. Not built: the merge path and audit (after shadow, on PJ's go-ahead).
-  First reading 2026-12-07, `qwen2.5:14b`, `ANSWER` 2, `HARNESS` 2: 0 holds in 34 real
-  labels (at most 8.4%); yes to 2 of 20 challenges, both yanked releases (at most
-  28.3%); bound 2.38%, bar not met. Shadow 0 of 30. She says yes to all 34 unmutated
-  sources, so the added sentence is what turns her. Of 39 candidates the ladder held 20.
+  First reading 2026-12-07, `qwen2.5:14b`, `ANSWER` 2: yes to 2 of 20 challenges, both
+  yanked releases; bound 2.38%, bar not met. `ANSWER` 3 (2026-12-08) adds a rule: no
+  when the notes warn against installing the release. Under it, with the challenges
+  labelled again at `REVIEW` 5 (18 of 20 still holds) and 10 new ones in wording the
+  rule was not written from ("withdrawn", "compromised"): yes to 0 of 28, at most
+  10.1%; 0 holds in 34 real labels, at most 8.4%; bound 0.86%, bar met. Control on the
+  106 real fixtures: patch 34 of 34 yes and minor 33 of 35, both unchanged; major
+  merges 23 of 36 (27 under `ANSWER` 2); no to the one real hold (yes before). Shadow
+  0 of 30, so patch is not earned; the count starts with the next live patch PR.
+- Big brother gives his reason first and his verdict last (`REVIEW` 5, 2026-12-08).
+  Asked for the verdict first, haiku wrote MERGE and then a reason for a hold in 8 of
+  18 calls on a yanked dev-dependency patch; 0 of 18 after. Labels made before it are
+  `REVIEW` 4 or lower on their fixtures; only the challenges were labelled again.
 - Big brother's verdict parser read the first line only. Haiku sometimes writes MERGE,
   then corrects itself to HOLD in the same reply; that was a MERGE. Now a reply with two
   different verdicts is an ESCALATE, and every rung records its raw reply (`raw`). Two
   past reviews have a haiku MERGE whose reason argues for a hold: data-engineering #450
   (minor, sonnet confirmed) and #291 (major: the slip counted as the confirmation, so it
-  settled at sonnet and opus was not asked). Found by a keyword scan of 157 MERGE
-  rungs; older rungs have no raw reply to check.
+  settled at sonnet and opus was not asked; opus, asked 2026-12-08, also merges it).
+  Found by a keyword scan of 157 MERGE rungs; older rungs have no raw reply to check.
   One code veto sits over her yes (`chores.veto`, `HARNESS` 2): a workflow using the
   Action did not run. Against the relabelled stage it stops her yes on the one hold and
   on one merge. `HARNESS` 1 also vetoed a Terraform provider above a patch; the two
@@ -276,12 +285,6 @@ _Updated 2026-12-06._
   effort, and an upcoming chore counts once its day passes without a "done". Weight by
   effort, or require a done note? Not decided.
 
-- Big brother's verdict comes before his reason. On a dev-dependency patch with a yank
-  notice in its notes, haiku wrote MERGE in 8 of 18 calls while its own `why` or `roll`
-  line said the PR should be held; patch settles on haiku alone. Proposed: `REVIEW` 5
-  asks for the reason first and the verdict on the last line. Not agreed.
-- Re-review data-engineering #291 with opus? It is a major that settled at sonnet
-  because haiku's slipped MERGE counted as the confirmation. Not agreed.
 - Roll earning minor and major: the stage has 1 hold label after the relabel. Proposed:
   no tier is earned below 10 hold labels made under the current `REVIEW`, sourced from
   new reviews and other repos' history. Not agreed.

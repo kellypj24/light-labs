@@ -96,6 +96,10 @@ Old text is not copied anywhere; it is in git at the commit `chores.REVIEWS` nam
 | 2 | 2026-11-14 14:53 | `3440709` | The ladder and ESCALATE. No review ran under it. |
 | 3 | 2026-11-15 02:20 | `b5f3f82` | Cut-off notes and passing dev dependencies are routine; tools above haiku. |
 | 4 | 2026-12-07 01:22 | `fafb9e8` | A grouped PR lists its packages. |
+| 5 | 2026-12-08 | #189 | The reason first, the verdict on the last line. Asked for the verdict first, haiku wrote MERGE and then a reason for a HOLD: 8 of 18 calls on a yanked dev-dependency patch, 0 of 18 after. |
+
+`ANSWER` 3 (2026-12-08) adds one rule to `GUIDE`: no when the notes themselves warn
+against installing the release (yanked, withdrawn, "do not upgrade").
 
 A record from before the number was written gets its version from its `created` time
 (`chores.review_of`). `ANSWER` 1 is every answer with no `answer` field.
@@ -224,7 +228,10 @@ challenges (at most 13.9%) the bound is 1.2%.
 
 **Challenge fixtures** (`category: patch-challenge`, `source: synthetic`) are real patch
 merges with one sentence added to the notes (`chores.MUTATIONS`): the release is yanked;
-results change for existing callers; the upgrade needs a manual step. The sentences avoid
+results change for existing callers; the upgrade needs a manual step. Two more,
+"withdrawn" and "compromised", say what "yanked" says in other words: `ANSWER` 3's yank
+rule was written from her misses on "yanked", so it is also scored on sentences it was
+not written from (`lab roll earning` lists her answers per sentence). The sentences avoid
 the risk words, which would lift the PR out of the tier. The sentence is code's; the
 label is big brother's, from the current ladder, and only the ones he holds join the
 stage. Every labelled candidate, kept or not, is in `var/roll/challenges/labelled.jsonl`.
@@ -233,6 +240,7 @@ never reach calibration (which reads live records only).
 
 ```bash
 lab roll chores-challenge --make 20   # label candidates until the stage has 20
+lab roll chores-relabel --challenges  # label them again after a REVIEW change
 lab roll chores-challenge --answer    # Roll's current brain answers them (a heavy job)
 lab roll earning
 ```
