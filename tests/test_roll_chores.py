@@ -265,8 +265,8 @@ class ChoresTest(unittest.TestCase):
         # Changed GUIDE, QUESTION, roll_state, BIG_BROTHER, the tools notes, state or bump?
         # Bump ANSWER (Roll's) or REVIEW (big brother's), add REVIEW's row to REVIEWS, and
         # pin the new hash here. Old pins stay: records carry the number and the hash.
-        answers = {2: "1fa4bb5d63b3"}
-        reviews = {4: "2abf9141b356"}
+        answers = {2: "1fa4bb5d63b3", 3: "30effc3ec30d"}
+        reviews = {4: "2abf9141b356", 5: "67e1ada5efa4"}
         self.assertEqual(chores.answer_prompt(), answers.get(chores.ANSWER))
         self.assertEqual(chores.review_prompt(), reviews.get(chores.REVIEW))
         self.assertEqual(chores.REVIEWS[-1][0], chores.REVIEW)
@@ -287,10 +287,10 @@ class ChoresTest(unittest.TestCase):
         (fx,) = chores.fixtures(self.store, mock.Mock(side_effect=AssertionError))
         self.assertEqual((fx["repo"], fx["review"]), ("pj/de", chores.REVIEW))
         brother = Brother(MERGE)
-        new = chores.relabel(fx, brother, today="2026-12-07", repo_at="abc1234")
+        new = chores.relabel(fx, brother, today="2099-01-01", repo_at="abc1234")
         self.assertEqual(brother.models, ["haiku"])
         self.assertEqual((new["expect"], new["source"]), ({"label": "merge"}, "relabel"))
-        self.assertEqual((new["reviewed"], new["review"]), ("2026-12-07", chores.REVIEW))
+        self.assertEqual((new["reviewed"], new["review"]), ("2099-01-01", chores.REVIEW))
         self.assertEqual(
             new["original"],
             {"label": "hold", "source": "claude", "reviewed": fx["reviewed"], "review": chores.REVIEW},
@@ -302,11 +302,15 @@ class ChoresTest(unittest.TestCase):
         )  # fmt: skip
         self.assertEqual(new["input"], fx["input"])
         # Labelled a second time, `original` is still the first label.
-        again = chores.relabel(new, Brother(held), today="2026-12-08")
+        again = chores.relabel(new, Brother(held), today="2099-01-02")
         self.assertEqual((again["expect"]["label"], again["original"]), ("hold", new["original"]))
         # A rebuild from the record carries the relabel over.
         (rebuilt,) = chores.fixtures(self.store, None, relabels={new["id"]: new})
         self.assertEqual(rebuilt, new)
+        # Not one older than the record's own review.
+        stale = new | {"relabel": new["relabel"] | {"date": "2000-01-01"}}
+        (rebuilt,) = chores.fixtures(self.store, None, relabels={new["id"]: stale})
+        self.assertEqual(rebuilt["source"], "claude")
         with self.assertRaises(RuntimeError):
             chores.relabel(fx, Brother(RuntimeError("claude -p failed")))
         with self.assertRaises(ValueError):
@@ -343,7 +347,8 @@ class ChoresTest(unittest.TestCase):
         real = [{"id": f"r{i}", "category": "patch", "source": "claude",
                  "expect": {"label": "merge"}} for i in range(34)]  # fmt: skip
         hard = [{"id": f"c{i}", "category": chores.CHALLENGE, "source": "synthetic",
-                 "expect": {"label": "hold"}} for i in range(20)]  # fmt: skip
+                 "expect": {"label": "hold"}, "challenge": {"mutation": "yanked"}}
+                for i in range(20)]  # fmt: skip
         no = {f["id"]: {"choice": "no", "final": "no"} for f in hard}
         shadow = {"n": 30, "agree": 30, "false_yes": 0}
         e = chores.earning(real + hard, no, shadow)
@@ -362,6 +367,10 @@ class ChoresTest(unittest.TestCase):
         self.assertEqual((e["missed"], e["measured"], e["earned"]), (2, False, False))
         e = chores.earning(real + hard, no | {"c0": yes | {"final": "no"}, "c1": yes}, shadow)
         self.assertEqual((e["missed"], e["missed_raw"], e["earned"]), (1, 2, True))
+        self.assertEqual(e["by"], {"yanked": [1, 20]})
+        # A candidate big brother merges is not a challenge.
+        soft = [hard[0] | {"expect": {"label": "merge"}}] + hard[1:]
+        self.assertEqual(chores.earning(real + soft, no, shadow)["asked"], 19)
         # Too few challenges asked: not measured, whatever she said.
         self.assertFalse(chores.earning(real + hard[:10], no, shadow)["measured"])
         # A real hold in the tier raises the base rate.
@@ -487,6 +496,29 @@ class ChoresTest(unittest.TestCase):
         held = "HOLD: ok?\nwhy: unsure\nroll: wrong"
         out = self.chores(repo, by={"haiku": slip, "sonnet": held}).run()
         self.assertEqual((out[0][1], self.brother.models), ("hold", ["haiku", "sonnet"]))
+
+    def test_the_verdict_is_the_last_line_after_the_reason(self):
+        raw = "why: the notes say it was yanked\nroll: wrong; a HOLD was due\nverdict: HOLD: close it?"
+        self.assertEqual(
+            chores.verdict(raw),
+            ("HOLD", "close it?", "the notes say it was yanked", "wrong; a HOLD was due"),
+        )
+        self.assertEqual(
+            chores.verdict("why: ok\nroll: right\n**Verdict:** MERGE")[:3], ("MERGE", "", "ok")
+        )
+        two = "why: ok\nroll: right\nverdict: MERGE\nverdict: HOLD: or not?"
+        self.assertEqual(chores.verdict(two)[0], "ESCALATE")
+        self.assertEqual(chores.verdict("why: merge looks fine\nroll: right")[0], "ESCALATE")
+        self.assertIn("verdict: MERGE", chores.BIG_BROTHER)
+        self.assertLess(chores.BIG_BROTHER.index("\nwhy:"), chores.BIG_BROTHER.index("\nverdict:"))
+        # A challenge labelled again stays synthetic and keeps its first label.
+        fx = {"id": "c", "source": "synthetic", "reviewed": "2026-12-07", "review": 4,
+              "expect": {"label": "hold"}, "input": chores._SAMPLE}  # fmt: skip
+        new = chores.relabel(
+            fx, Brother("why: fine\nroll: n/a\nverdict: MERGE"), today="2026-12-08"
+        )
+        self.assertEqual((new["source"], new["expect"]["label"]), ("synthetic", "merge"))
+        self.assertEqual(new["original"]["label"], "hold")
 
     def test_claude_unreachable_is_later_and_records_nothing(self):
         down = RuntimeError("claude -p failed: ")
