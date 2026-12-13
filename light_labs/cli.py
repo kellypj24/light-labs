@@ -90,6 +90,14 @@ def evals_cancel(args):
     print(f"{args.run_id}: {record['status']} ({args.reason})")
 
 
+def cmd_services(args):
+    """Every LaunchAgent of PJ's: state, pid, ports and what answers on them."""
+    from light_labs import services
+
+    if not services.status(wait=args.wait, timeout=args.seconds):
+        sys.exit(1)
+
+
 def cmd_heavy(args):
     """The heavy-job lock and the machine's readings, or run a command under them."""
     from light_labs.core import heavy
@@ -1535,6 +1543,15 @@ def parser():
     runs_p.add_argument("--stage")
     runs_p.add_argument("--contestant")
     runs_p.add_argument("--limit", type=int, default=20)
+    services_p = sub.add_parser(
+        "services", help="LaunchAgents: running, pid, last exit, ports and what answers"
+    )
+    svcmd = services_p.add_subparsers(dest="cmd", required=True)
+    sstatus_p = svcmd.add_parser(
+        "status", help="every job in one call; --wait <name> until it is up after a restart"
+    )
+    sstatus_p.add_argument("--wait", metavar="NAME", help="hold until this job is up")
+    sstatus_p.add_argument("--seconds", type=float, default=120, help="longest wait (default 120)")
     heavy_p = sub.add_parser("heavy", help="one heavy job at a time, with kill switches")
     hcmd = heavy_p.add_subparsers(dest="cmd", required=True)
     hcmd.add_parser("status", help="who holds the lock; is the machine fit for a heavy job")
@@ -1802,7 +1819,7 @@ def main(argv=None):
     if args.robot == "guts-man":
         return cmd_guts_man(args)
     if args.robot in ("roster", "skills", "git", "google", "roll", "mcp", "deploy", "board",
-                      "heavy", "python", "dependabot", "brief", "dash", "feed"):  # fmt: skip
+                      "heavy", "services", "python", "dependabot", "brief", "dash", "feed"):  # fmt: skip
         globals()[f"cmd_{args.robot}"](args)
         return
     if args.robot in ("evals", "queue", "claude", "calibration", "training"):
