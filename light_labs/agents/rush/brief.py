@@ -31,6 +31,7 @@ from email.utils import parsedate_to_datetime
 
 from light_labs import config
 from light_labs.core import gate, mcp_server, sanitize
+from light_labs.dash import review
 from light_labs.training.calendar import TZ
 
 SOURCE = "rush/brief"
@@ -148,15 +149,20 @@ def _client(repo):
 
 def github(status):
     """(cloud-safe, local-only): PJ's PRs with failing checks and failing CI on the
-    watched repos, client repos apart. His PRs have no reviewer, so "no review" is not news."""
+    watched repos, client repos apart. His PRs have no reviewer, so "no review" is not news.
+    A failing canary workflow (review.canaries(): the next Python) is not a red main. Rush
+    texts when it turns and the dashboard keeps a row for it; the brief leaves it out."""
     safe, local = {"prs": [], "ci_failing": {}}, {"prs": [], "ci_failing": {}}
     for pr in status["open_prs"]:
         if pr.get("draft") or not pr["checks_failing"]:
             continue
         row = {"repo": pr["repo"], "number": pr["number"], "checks_failing": pr["checks_failing"]}
         (local if _client(pr["repo"]) else safe)["prs"].append(row)
+    early = review.canaries()
     for repo, jobs in status["ci_failing"].items():
-        (local if _client(repo) else safe)["ci_failing"][repo] = jobs
+        red = [j for j in jobs if str(j).casefold() not in early]
+        if red:
+            (local if _client(repo) else safe)["ci_failing"][repo] = red
     return safe, local
 
 

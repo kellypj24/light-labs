@@ -13,7 +13,7 @@ the Claude desktop morning task.
 | Event titles and places | same | never; code writes one line per event (up to 8), family ones tagged, then conflicts and tomorrow morning |
 | Mail from the last 26 hours labelled `needs_reply`, or carrying a bill or deadline | Rush's triage (`mail_recent`) | non-personal senders only, subject and summary through `sanitize.scrub` |
 | Personal mail (`sanitize.is_personal`) | same | never; code writes the line |
-| PJ's PRs with failing checks, failing CI on watched repos | `github_status` | all but the client repos (`gate.CLIENT_REPOS`), which code writes |
+| PJ's PRs with failing checks, failing CI on watched repos (not a failing canary workflow such as `Python next`: `DASH_CANARIES`, docs/dash.md) | `github_status` | all but the client repos (`gate.CLIENT_REPOS`), which code writes |
 | Approval queue | `queue_pending` | counts and the oldest item's robot, kind and age; never a draft |
 | Board items mentioning PJ or Rush | `board_tasks` | title, status, 120 characters of the last comment |
 | Robot health | `robot_status` | Rush with no tick in 3 hours; journal trouble from the last 3 hours |
