@@ -55,13 +55,16 @@ turn_tools AS (
 
 ),
 
+-- Most calls wins; a tie goes to the first name in order, so every build picks the same
+-- one (MODE picks either).
 touched AS (
 
     SELECT
         turn_key,
-        MODE(project) AS project
+        project
     FROM turn_tools
-    GROUP BY turn_key
+    GROUP BY turn_key, project
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY turn_key ORDER BY COUNT(*) DESC, project) = 1
 
 ),
 
@@ -69,13 +72,17 @@ touched_worktrees AS (
 
     SELECT
         turn_tools.turn_key,
-        MODE(turn_tools.worktree) AS worktree
+        turn_tools.worktree
     FROM turn_tools
     INNER JOIN touched
         ON
             turn_tools.turn_key = touched.turn_key
             AND turn_tools.project = touched.project
-    GROUP BY turn_tools.turn_key
+    WHERE turn_tools.worktree IS NOT NULL
+    GROUP BY turn_tools.turn_key, turn_tools.worktree
+    QUALIFY ROW_NUMBER() OVER (
+        PARTITION BY turn_tools.turn_key ORDER BY COUNT(*) DESC, turn_tools.worktree
+    ) = 1
 
 )
 
