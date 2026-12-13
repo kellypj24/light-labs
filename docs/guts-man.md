@@ -53,9 +53,9 @@ tie-prone model may still slip through on a given night.
 
 Every build is stored as a table and DuckDB is held to 4 GB (`rebuild.MEMORY`): the run
 shares a 16 GB laptop with his loaded model. A committed model that cannot be built in
-that is skipped the same way. On 2026-12-13, 20 of the lab's 27 models are tasks
-(aggregate 6, join 6, window 5, json 3); the other 7 all read `int_claude_tool_calls`,
-a view that needs more than 4 GB and breaks ties in no fixed order.
+that is skipped the same way. `int_claude_tool_calls` is one: parsing every transcript
+takes more than 4 GB. The six models that read it are tasks only because it is stored as
+a table.
 
 A pass needs no Claude call. DuckDB may not read files outside the copy (the sandboxed
 profile the `dbt-model` stage uses).
