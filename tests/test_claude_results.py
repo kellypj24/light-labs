@@ -78,6 +78,13 @@ class ClaudeResultsTest(unittest.TestCase):
         self.assertIn(
             secret, self.rows("SELECT CAST(record AS VARCHAR) FROM raw.claude_records")[0][0]
         )
+        with claude_results.results.connect(self.db) as con:  # dbt's stored copy of its fields
+            con.execute("CREATE SCHEMA staging")
+            con.execute(
+                "CREATE TABLE staging.stg_claude_records__parsed AS "
+                "SELECT record_key, record -> '$.message.content' AS message_content "
+                "FROM raw.claude_records UNION ALL SELECT 'other', NULL"
+            )
         archive = self.root / "var" / "claude" / "projects"
         write(archive / "-w-app/s0.jsonl", [record])
         with (
@@ -88,6 +95,9 @@ class ClaudeResultsTest(unittest.TestCase):
         (text,) = self.rows("SELECT CAST(record AS VARCHAR) FROM raw.claude_records")[0]
         self.assertNotIn(secret, text)
         self.assertIn("[REDACTED:anthropic]", text)
+        self.assertEqual(
+            self.rows("SELECT record_key FROM staging.stg_claude_records__parsed"), [("other",)]
+        )
         self.assertNotIn(secret, (archive / "-w-app/s0.jsonl").read_text())
         self.assertIn(secret, (live / "-w-app/s1.jsonl").read_text())  # Claude Code's own file
 

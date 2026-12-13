@@ -10,8 +10,9 @@ WITH records AS (
         session_id,
         MIN(recorded_at) AS started_at,
         MAX(recorded_at) AS ended_at,
-        MODE(project) AS cwd_project,
-        ARG_MIN(git_branch, recorded_at) AS git_branch,
+        -- Ordered, so a tie goes to the first name on every build (MODE alone picks either).
+        MODE(project ORDER BY project) AS cwd_project,
+        ANY_VALUE(git_branch ORDER BY recorded_at, git_branch) AS git_branch,
         MAX(claude_version) AS claude_version,
         COUNT(*) FILTER (WHERE is_human_prompt) AS prompt_count,
         COUNT(DISTINCT agent_id) AS subagent_count
@@ -25,7 +26,7 @@ api_calls AS (
 
     SELECT
         session_id,
-        MODE(model_id) AS model_id,
+        MODE(model_id ORDER BY model_id) AS model_id,
         COUNT(*) AS api_call_count,
         SUM(input_tokens) AS input_tokens,
         SUM(output_tokens) AS output_tokens,
@@ -44,7 +45,7 @@ tool_calls AS (
         COUNT(*) FILTER (WHERE is_error) AS tool_error_count,
         -- Where the session worked: a session started from the home directory belongs
         -- to the repos its tools touched.
-        MODE(project) FILTER (
+        MODE(project ORDER BY project) FILTER (
             WHERE project NOT IN ('home', 'claude-config', 'scratch', 'other')
         ) AS project
     FROM {{ ref('int_claude_tool_calls') }}

@@ -92,6 +92,10 @@ analytics: _dagster-home
     cd analytics && uv run --locked --group orchestration dbt parse --quiet
     DAGSTER_HOME="${LAB_VAR:-$PWD/var}/dagster" uv run --locked --group orchestration dagster job execute -m light_labs.orchestration -j analytics_job
 
+# rebuild the stored transcript fields in full, after a change to stg_claude_records__parsed
+analytics-refresh:
+    uv run --locked lab heavy run --wait 20 analytics-refresh -- sh -c 'cd analytics && uv run --locked --group analytics dbt build --full-refresh --select stg_claude_records__parsed+'
+
 # dbt lint and build on the synthetic fixtures in a throwaway database (same as CI)
 analytics-check tests="run":
     #!/usr/bin/env bash
