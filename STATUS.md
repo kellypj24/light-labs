@@ -262,9 +262,11 @@ _Updated 2026-12-13._
       `orchestration` or `agents` import a tool. `cli.py` splits by area. Last, after
       the open branches land.
    The terminal dashboard stays where it is until the scoreboard has been in use.
-   Ahead of the outbox (PJ, 2026-12-06): cut Claude's scriptable calls, 24% of its
-   output tokens since 2026-10-26 (git 55% of that, checks 16%, github 13%, services
-   8%). Built: `lab git start <topic>`, and `land` from the main checkout removes the
+   Ahead of the outbox (PJ, 2026-12-06): cut Claude's scriptable calls, 17% of its
+   output tokens since 2026-10-26 (git 50% of that, github 17%, checks 16%, services
+   9%). It was read as 24% until 2026-12-13: a command that wrote a file after a git
+   or check call counted as that call. Counted as edits, the weekly share has been
+   15-18% since 2026-11-02, with no drop yet from `lab git`. Built: `lab git start <topic>`, and `land` from the main checkout removes the
    branch's clean worktree. Next: `lab` on the PATH and the global `ship-pr` skill
    using `lab git ship`/`land` in every repo. The scoreboard has the weekly shares.
 1. Roll keep-plan step 4: every `Roll/*` label shadow-labelled (200 each). Keep-vs-discard

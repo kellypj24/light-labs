@@ -4,9 +4,21 @@
         setup stripped). A command counts as its highest-ranked part: the wait in
         `cd x && sleep 30 && gh pr checks`, the curl in `rm -f out; curl ...`.
         `writes_files` says the whole command writes files (a Python heredoc's body).
+
+        A redirect is `>` or `>>` not after `-` or `=`: `echo "a -> b"` writes nothing.
+
+        Edit ranks first: the response's tokens are the text it wrote, so
+        `lab git start x && python3 - <<EOF ...` is an edit, not a git call a script
+        could have made.
     -#}
     CASE
-        WHEN REGEXP_MATCHES({{ part }}, '^(until|sleep|wait)\b') THEN '9|wait'
+        WHEN REGEXP_MATCHES({{ part }}, '^(sed|perl)\s+(-\w*i|--in-place)') THEN '9|edit'
+        WHEN REGEXP_MATCHES({{ part }}, '^python3?\b') AND {{ writes_files }} THEN '9|edit'
+        WHEN
+            REGEXP_MATCHES({{ part }}, '^(cat|tee|printf|echo)\b.*[^-=>]>{1,2}\s*[^&\s]')
+            AND NOT REGEXP_MATCHES({{ part }}, '>\s*/dev/null')
+            THEN '9|edit'
+        WHEN REGEXP_MATCHES({{ part }}, '^(until|sleep|wait)\b') THEN '8|wait'
         WHEN
             REGEXP_MATCHES(
                 {{ part }},
@@ -18,25 +30,19 @@
                 {{ part }}, '^(uvx|npx)\s+(-\S+\s+)*\S*(ruff|pre-commit|sqlfluff|tsc)'
             )
             OR REGEXP_MATCHES({{ part }}, '^(uv\s+run\s+(--\S+\s+)*)?lab\s+git\s+ship\b')
-            THEN '8|checks'
-        WHEN REGEXP_MATCHES({{ part }}, '^gh\b') THEN '7|github'
+            THEN '7|checks'
+        WHEN REGEXP_MATCHES({{ part }}, '^gh\b') THEN '6|github'
         WHEN
             REGEXP_MATCHES({{ part }}, '^(uv\s+run\s+(--\S+\s+)*)?lab\s+git\b')
             OR REGEXP_MATCHES({{ part }}, '^git\b')
-            THEN '6|git'
-        WHEN REGEXP_MATCHES({{ part }}, '^(curl|wget|ssh|scp|nc|ping)\b') THEN '5|network'
+            THEN '5|git'
+        WHEN REGEXP_MATCHES({{ part }}, '^(curl|wget|ssh|scp|nc|ping)\b') THEN '4|network'
         WHEN
             REGEXP_MATCHES(
                 {{ part }},
                 '^(launchctl|docker|brew|pkill|kill|ps|lsof|pgrep|tailscale|security|open)\b'
             )
-            THEN '4|services'
-        WHEN REGEXP_MATCHES({{ part }}, '^(sed|perl)\s+(-\w*i|--in-place)') THEN '3|edit'
-        WHEN REGEXP_MATCHES({{ part }}, '^python3?\b') AND {{ writes_files }} THEN '3|edit'
-        WHEN
-            REGEXP_MATCHES({{ part }}, '^(cat|tee|printf|echo)\b.*>{1,2}\s*[^&\s]')
-            AND NOT REGEXP_MATCHES({{ part }}, '>\s*/dev/null')
-            THEN '3|edit'
+            THEN '3|services'
         WHEN
             REGEXP_MATCHES(
                 {{ part }}, '^(python3?|uv|uvx|node|go|just|lab|npm|npx|bash|sh|make|dotnet)\b'

@@ -24,7 +24,7 @@ models:
           check`, `lab git ship`), wait (sleep/until loops, polling a background job),
           network, services (launchctl, docker, ...), run (scripts and CLIs), web,
           agent, ask, mcp, other. A shell command counts as its highest-ranked part
-          (claude_shell_task): wait, checks, github, git, network, services, edit, run,
+          (claude_shell_task): edit, wait, checks, github, git, network, services, run,
           files and read.
         tests:
           - accepted_values:
