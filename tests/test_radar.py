@@ -256,6 +256,61 @@ class TestPipeline(RadarCase):
         self.assertEqual(results["addressbook"].status, "skipped")
         self.assertIsNotNone(self.person("Ana Unknown"))
 
+    def test_do_not_contact(self):
+        from light_labs.radar import dnc
+
+        self.sync_all()
+        path, today = self.paths.do_not_contact, AS_OF.date()
+
+        def reresolve():
+            self.con.begin()
+            resolve.resolve(self.con, self.paths, self.settings)
+            self.con.commit()
+
+        def digest_text():
+            assigned = circles.load(self.con, self.paths.circles)
+            m = metrics.compute(self.con, AS_OF)
+            return digest.render(self.con, m, assigned, self.settings.former_employers, AS_OF)
+
+        self.assertIn("Carol Cooling", digest_text())
+        entry = dnc.add(self.con, path, "carol", today)
+        self.assertEqual((entry.name, entry.added), ("Carol Cooling", "2026-11-06"))
+        self.assertIn("phone:+14155550103", entry.identities)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertIsNone(dnc.add(self.con, path, "Carol Cooling", today))  # already on it
+        reresolve()
+        self.assertIs(self.person("Carol Cooling")[6], True)
+        self.assertNotIn("Carol Cooling", digest_text())
+        self.assertNotIn("do-not-contact", digest_text().lower())  # the digest never says
+        proposed = self.paths.circles_proposed
+        circles.write_proposal(proposed, metrics.compute(self.con, AS_OF), AS_OF)
+        self.assertNotIn("Carol", proposed.read_text())
+
+        # Held by phone, so a renamed card stays off the digest.
+        self.paths.overrides.write_text('names: {"Carol Cooling": "Caz"}\n')
+        reresolve()
+        self.assertIs(self.person("Caz")[6], True)
+        self.paths.overrides.unlink()
+
+        # Several matches, or none, change nothing. A p_ id picks one of two namesakes.
+        before = path.read_text()
+        for query in ("Example", "Ivan Example", "Nobody Here"):
+            with self.assertRaises(dnc.DncError):
+                dnc.add(self.con, path, query, today)
+        self.assertEqual(path.read_text(), before)
+        ivan = self.person("Ivan Example")[0]
+        self.assertEqual(dnc.add(self.con, path, ivan, today).name, "Ivan Example")
+        reresolve()
+        ignored = "SELECT count(*) FROM people WHERE display_name = 'Ivan Example' AND is_ignored"
+        self.assertEqual(self.one(ignored)[0], 1)
+
+        with self.assertRaises(dnc.DncError):
+            dnc.remove(path, "Nobody Here")
+        self.assertEqual(dnc.remove(path, "carol").name, "Carol Cooling")
+        reresolve()
+        self.assertIs(self.person("Carol Cooling")[6], False)
+        self.assertIn("Carol Cooling", digest_text())
+
     def test_first_bootstrap_applies_then_proposes(self):
         self.sync_all()
         self.paths.circles.write_text("people: {}\n")
@@ -350,7 +405,7 @@ class TestPipeline(RadarCase):
 
 
 class TestCli(RadarCase):
-    def lab(self, *args):
+    def lab(self, *args, code=0):
         from light_labs.cli import main
 
         out = io.StringIO()
@@ -361,8 +416,31 @@ class TestCli(RadarCase):
             self.assertRaises(SystemExit) as exit_,
         ):
             main(["radar", *args])
-        self.assertEqual(exit_.exception.code, 0, out.getvalue())
+        self.assertEqual(exit_.exception.code, code, out.getvalue())
         return out.getvalue()
+
+    def test_dnc_keeps_a_person_out_of_the_weekly(self):
+        self.con.close()
+        day = AS_OF.date().isoformat()
+        self.lab("sync", "--no-kick")
+        self.assertIn("no one is on", self.lab("dnc", "list"))
+        self.assertIn("several match", self.lab("dnc", "add", "Example", code=1))
+        self.assertIn("Bob Close: on do-not-contact", self.lab("dnc", "add", "bob"))
+        self.assertIn("already on", self.lab("dnc", "add", "bob"))
+        self.assertIn("Bob Close  (added ", self.lab("dnc", "list"))
+        self.lab("weekly", "--as-of", day)  # no sync in between: `add` re-resolved
+        self.assertNotIn("Bob Close", self.paths.page_digest.read_text())
+        self.assertNotIn("Bob Close", (self.tmp / "drive" / "weekly-digest.md").read_text())
+        self.lab("sync", "--no-kick")  # the daily sync keeps the list
+        self.lab("weekly", "--as-of", day)
+        self.assertNotIn("Bob Close", self.paths.page_digest.read_text())
+        self.assertIn("Bob Close: off", self.lab("dnc", "remove", "Bob"))
+        self.lab("weekly", "--as-of", day)
+        self.assertIn("Bob Close", self.paths.page_digest.read_text())
+        self.lab("purge", "--yes", "--all")
+        for h in list(logging.getLogger("radar").handlers):
+            h.close()
+        self.assertFalse(self.paths.do_not_contact.exists())
 
     def test_end_to_end(self):
         self.con.close()  # the CLI opens its own connection

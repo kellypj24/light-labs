@@ -75,6 +75,11 @@ class Paths:
         return self.home / "overrides.yaml"
 
     @property
+    def do_not_contact(self) -> Path:
+        """Owned by `lab radar dnc` (radar/dnc.py)."""
+        return self.home / "do-not-contact.yaml"
+
+    @property
     def review_matches(self) -> Path:
         return self.home / "review_matches.csv"
 
