@@ -55,6 +55,9 @@ SOURCES = {
     # descriptions from analytics/, the SQL of a failed attempt and its dbt error with
     # quoted literals removed. No rows.
     "guts-man/rebuild": set(),
+    # A spec for a model nobody could rebuild from its .yml text: the committed SQL and
+    # the same descriptions. No rows.
+    "guts-man/spec": set(),
     # Weekly plan: PJ's training logs, goals.md, free windows (no event titles) and the
     # forecast. Allowed and recorded (docs/plans/training.md, decided 2026-11-08). His
     # notes add kind, date and duration per row (training/notes.py `line`) and an

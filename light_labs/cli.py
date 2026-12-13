@@ -1180,6 +1180,7 @@ def cmd_guts_man(args):
             for cat, r in sorted(rows.items()):
                 then = [f"{m.removeprefix('claude:')} {n}" for m, n in sorted(r["settled"].items())]
                 then += [f"{k} {r[k]}" for k in ("unsolved", "capped") if r[k]]
+                then += [f"({r['spec']} with a spec)"] if r["spec"] else []
                 print(f"  {cat:10} {r['n']:>3} {r['alone']:>6}  {', '.join(then) or '-'}")
         if not card:
             print("no rebuilds recorded yet (lab guts-man rebuild)")
@@ -1191,21 +1192,27 @@ def cmd_guts_man(args):
         sys.exit("lab guts-man rebuild: Guts Man has no model (dln.json or GUTS_MAN_MODEL)")
     else:
         local = brain_for(spec, source=rebuild.SOURCE)
+    before = set(rebuild.specs())
     try:
         with heavy.job("guts-rebuild", force=args.force, detail={"tasks": args.tasks}) as guard:
             db = rebuild.snapshot()
             if args.list:
-                every, skipped = rebuild.tasks(db)
+                every, skipped = rebuild.tasks(db, held=rebuild.specs())
                 fresh = {t["target"] for t in rebuild.todo(every, rebuild.records(), spec)}
                 for t in every:
                     mark = "todo" if t["target"] in fresh else "done"
-                    print(f"{mark:5} {t['category']:10} {t['target']}")
+                    print(
+                        f"{mark:5} {t['category']:10} {t['target']}{' (spec)' if t['spec'] else ''}"
+                    )
                 for name, why in sorted(skipped.items()):
                     print(f"skip  {name}: {why}")
                 return
             recs, skipped = rebuild.run(
                 local, spec, lambda m: ClaudeCLI(m, source=rebuild.SOURCE, timeout=600), db,
                 limit=args.tasks, escalations=args.escalations, only=args.only, check=guard.check,
+                spec_brain=lambda: ClaudeCLI(
+                    rebuild.SPEC_MODEL, source=rebuild.SPEC_SOURCE, timeout=600
+                ),
             )  # fmt: skip
     except (heavy.Busy, heavy.Overheated) as e:
         sys.exit(f"lab guts-man rebuild: stopped: {e}")
@@ -1222,6 +1229,9 @@ def cmd_guts_man(args):
         print(f"skipped {name}: {why}")
     if not recs:
         print("nothing to do: every task has a record under this model, PROMPT and HARNESS")
+    for key, got in rebuild.specs().items():
+        if key not in before:
+            print(f"spec {'written' if got['spec'] else 'refused (it held SQL)'}: {key[0]}")
 
 
 def cmd_python(args):

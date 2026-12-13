@@ -215,8 +215,8 @@ _Updated 2026-12-13._
   opus, each rung given the last attempt and why it failed. Every rung is recorded in
   `var/guts_man/rebuilds.jsonl` with `PROMPT` 1, `HARNESS` 1 and their hashes;
   `lab guts-man scorecard` reads it by category. 10 tasks a night, at most 5 escalated.
-  Data gathering only: no independence rule. Not running yet: the 02:30 job needs
-  `just guts-man-install` after this lands. light-labs models only; data-engineering is
+  Data gathering only: no independence rule. The 02:30 job is installed
+  (`com.pjkelly.light-labs.guts-man`). light-labs models only; data-engineering is
   next, ledger stays out until PJ says.
   His model is `qwen2.5:14b` (`dln.json`), from the `dbt-model` fight of 2026-12-13
   (`dbt-model-20261213T174344Z`, 33 fixtures x 3, commit 8709805):
@@ -229,11 +229,9 @@ _Updated 2026-12-13._
 
   An earlier run that day (`dbt-model-20261213T172928Z`) was cancelled by the heavy guard
   at 0 of 297: a database check started beside it grew swap.
-  25 of the lab's 27 intermediate and mart models are tasks (aggregate 9, join 7, window
-  6, json 3; `--oracle` from the release, 2026-12-13, after #199 and #200), each proven
-  by building its committed SQL twice on the real database. Skipped each night with the
-  reason: `int_claude_tool_calls` and `mart_claude_sessions`, whose own builds parse
-  every transcript and need more than the sandbox's 4 GB.
+  All 27 of the lab's intermediate and mart models are tasks (aggregate 9, join 8, window
+  6, json 4; `--oracle` from the release, 2026-12-13, after #199, #200 and #202), each
+  proven by building its committed SQL twice on the real database.
 
 - Claude transcript fields are parsed once: `stg_claude_records__parsed` is an incremental
   table (append, by `record_key`) and `stg_claude_records` a view over it that adds
@@ -243,8 +241,12 @@ _Updated 2026-12-13._
   every model's rows equal to the old build's. A change to a parsed field needs
   `just analytics-refresh`; `lab claude ingest` deletes a redacted record's stored row so
   it is parsed again. `mart_claude_sessions` breaks its ties in a fixed order.
-  Not yet checked: whether `int_claude_tool_calls` and `mart_claude_sessions` now fit
-  Guts Man's 4 GB sandbox (`lab guts-man rebuild --oracle` after one build).
+- Guts Man's first run (2026-12-13, 6 of 10 tasks before the guard stopped it on memory
+  pressure): 1 alone (aggregate), 2 settled by sonnet (json, window), 3 unsolved by opus
+  too (`int_claude_api_calls`, `int_claude_tool_calls`, `int_claude_turns`). Haiku
+  settled none of 5. About $0.55 of Claude. Since then his model is unloaded before each
+  build, and a task sonnet could not write gets a sonnet-written spec in words
+  (docs/guts-man.md, Specs), checked for SQL, and is attempted again with it.
 
 ## Next
 
