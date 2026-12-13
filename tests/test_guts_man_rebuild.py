@@ -38,6 +38,46 @@ class Fake:
 
 
 class PureTest(unittest.TestCase):
+    def test_the_spec_prompt_cannot_change_under_its_version_number(self):
+        self.assertEqual({1: "5c5e65e6c274"}[rebuild.SPEC], rebuild.spec_hash())
+
+    def test_a_spec_may_not_carry_the_answer(self):
+        ref = "SELECT run_id, contestant, COUNT(*) AS samples\nFROM {{ ref('stg_eval_samples') }}"
+        self.assertEqual(
+            rebuild.leaks("One row per run and contestant; count its samples.", ref), ""
+        )
+        self.assertIn("code block", rebuild.leaks("```sql\nx\n```", ref))
+        self.assertIn("SELECT", rebuild.leaks("Use select run_id from the samples model", ref))
+        self.assertIn(
+            "a line of", rebuild.leaks("Write: SELECT run_id, contestant, COUNT(*) AS samples", ref)
+        )
+
+    def test_a_spec_is_asked_for_twice_then_recorded_as_refused(self):
+        task = TASK | {"base": TASK["task"]}
+        up = [{"name": "stg_eval_samples", "description": "", "columns": []}]
+        good = rebuild.write_spec(task, Fake("```sql\nx\n```", "Count the samples per run."), up)
+        self.assertEqual((good["spec"], len(good["rejected"])), ("Count the samples per run.", 1))
+        self.assertEqual((good["version"], good["brain"]), (rebuild.SPEC, "claude:sonnet"))
+        bad = rebuild.write_spec(task, Fake("{{ x }}", "{{ y }}"), up)
+        self.assertEqual((bad["spec"], bad["hash"], len(bad["rejected"])), (None, None, 2))
+
+    def test_a_spec_is_owed_when_sonnets_sql_failed_and_none_was_asked_for(self):
+        def rec(target, *rungs, spec=None):
+            return {"target": target, "reference_hash": "r1", "spec": spec, "rungs": [
+                {"brain": b, "passed": ok, **({"flags": {}} if ok is not None else {"error": "x"})}
+                for b, ok in rungs]}  # fmt: skip
+
+        every = [{"target": t, "reference_hash": "r1"} for t in "abcde"]
+        done = [
+            rec("a", ("ollama:a", False), ("claude:haiku", False), ("claude:sonnet", False), ("claude:opus", True)),
+            rec("b", ("ollama:a", False), ("claude:haiku", False), ("claude:sonnet", True)),
+            rec("c", ("ollama:a", False)),  # capped
+            rec("d", ("ollama:a", False), ("claude:sonnet", None)),  # sonnet unreachable
+            rec("e", ("ollama:a", False), ("claude:sonnet", False), spec="s1"),
+        ]  # fmt: skip
+        self.assertEqual([t["target"] for t in rebuild.needs_spec(every, done, {})], ["a"])
+        self.assertEqual(rebuild.needs_spec(every, done, {("a", "r1"): {}}), [])
+
     def test_the_prompt_cannot_change_under_its_version_number(self):
         hashes = {1: "f0a5570c96eb"}
         self.assertEqual(
@@ -87,7 +127,7 @@ class PureTest(unittest.TestCase):
         self.assertEqual(
             rebuild.scorecard(recs),
             {("ollama:a", 1): {"join": {"n": 4, "alone": 1, "settled": {"claude:sonnet": 1},
-                                        "unsolved": 1, "capped": 1}}},
+                                        "unsolved": 1, "capped": 1, "spec": 0}}},
         )  # fmt: skip
 
 
@@ -125,6 +165,17 @@ class RebuildTest(unittest.TestCase):
         self.assertGreater(rec["reference_rows"], 0)
         self.assertEqual((rec["prompt"], rec["prompt_hash"], rec["harness"]),
                          (rebuild.PROMPT, rebuild.prompt_hash(), rebuild.HARNESS))  # fmt: skip
+
+    def test_his_model_is_unloaded_before_each_build(self):
+        class Loaded(Fake):
+            unloads = 0
+
+            def unload(self):
+                self.unloads += 1
+
+        local = Loaded(WRONG)
+        self.rebuild(local, escalate=False)
+        self.assertEqual(local.unloads, 1)
 
     def test_a_fail_climbs_with_the_attempt_and_why_it_failed(self):
         claude = Fake("SELECT nope FROM {{ ref('stg_eval_samples') }}", REFERENCE)
@@ -204,6 +255,29 @@ class RebuildTest(unittest.TestCase):
         self.assertEqual(
             rebuild.run(Fake(), "ollama:a", None, self.db, record=record, project=project)[0], []
         )
+        # The one nobody settled gets a spec; the capped one does not. It is a new task.
+        writer = Fake("Unnest each sample's checks, one row per check.")
+        rebuild.run(Fake(), "ollama:a", None, self.db, record=record, project=project,
+                    spec_brain=lambda: writer)  # fmt: skip
+        held = rebuild.specs(record.parent / "specs.jsonl")
+        self.assertEqual([k[0] for k in held], ["int_eval_checks_unnested"])
+        self.assertIn(every[0]["reference"].strip(), writer.asked[0])
+        again, _ = rebuild.tasks(self.db, project, held)
+        self.assertTrue(
+            again[0]["task"].endswith(
+                "How it is built:\nUnnest each sample's checks, one row per check."
+            )
+        )
+        self.assertEqual((again[0]["base"], again[1]["spec"]), (every[0]["task"], None))
+        fresh = rebuild.todo(again, rebuild.records(record), "ollama:a")
+        self.assertEqual([t["target"] for t in fresh], ["int_eval_checks_unnested"])
+        recs, _ = rebuild.run(Fake(every[0]["reference"]), "ollama:a", None, self.db, record=record,
+                              project=project, spec_brain=lambda: writer)  # fmt: skip
+        self.assertEqual(
+            (recs[0]["spec"], recs[0]["passed"]),
+            (held[("int_eval_checks_unnested", every[0]["reference_hash"])]["hash"], True),
+        )
+        self.assertEqual(len(writer.asked), 1)  # no second spec for it
 
 
 if __name__ == "__main__":

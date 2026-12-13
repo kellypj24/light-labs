@@ -43,6 +43,35 @@ PROMPT = 1
 # check. Bump when either changes.
 HARNESS = 1
 
+# A task nobody on the ladder could write from its .yml text gets a fuller one: Claude
+# reads the committed SQL and says in words how the model is built. The spec joins the
+# task text, so the task is new and is attempted again.
+SPECS = HOME / "specs.jsonl"
+SPEC_SOURCE = "guts-man/spec"  # gate source: the committed SQL goes to Claude
+SPEC_MODEL = "sonnet"
+SPECS_A_NIGHT = 3
+# The version of SPEC_SYSTEM and SPEC_ASK. A bump writes every spec again.
+SPEC = 1
+SPEC_HEADING = "How it is built:"
+SPEC_SYSTEM = """You write the specification an analytics engineer needs to rebuild a dbt \
+model without seeing its SQL. They are given the model's description, its column names \
+and the upstream models' columns; you add what is missing.
+
+Say, in plain prose and bullet lists: the grain; which upstream models it reads, how they \
+join and on what; every filter; the rule for each column, with its null handling, casts, \
+tie-breaks and literal values; the order of steps where it matters. A regular expression \
+or a literal the result depends on may be quoted on its own.
+
+Never write SQL, Jinja or code: no statements, no clauses, no code blocks. The engineer \
+is graded on writing the SQL themselves."""
+SPEC_ASK = """
+
+The committed model, which the engineer will not see:
+
+{sql}
+
+Write the specification."""
+
 RETRY = """
 
 An earlier attempt at this model failed.
@@ -89,12 +118,86 @@ def category(sql):
     return "select"
 
 
-def tasks(db, project=None):
+def spec_hash():
+    return _hash(SPEC_SYSTEM + SPEC_ASK + SPEC_HEADING)
+
+
+def specs(path=None):
+    """{(model, reference hash): the latest spec record} written under the current SPEC."""
+    out = {}
+    for r in records(path or SPECS):
+        if r["version"] == SPEC:
+            out[(r["target"], r["reference_hash"])] = r
+    return out
+
+
+def leaks(spec, reference):
+    """Why a spec may not be shown: it carries the answer's SQL, not a description of it."""
+    if "```" in spec or "{{" in spec or "{%" in spec:
+        return "a code block or Jinja"
+    if re.search(r"\bselect\b[^.\n]{0,200}\bfrom\b", spec, re.IGNORECASE):
+        return "a SELECT ... FROM statement"
+    flat = " ".join(spec.lower().split())
+    for line in reference.splitlines():
+        line = " ".join(line.lower().split())
+        if len(line) >= 30 and not line.startswith(("--", "{#")) and line in flat:
+            return f"a line of the committed SQL: {line[:60]}"
+    return ""
+
+
+def write_spec(task, brain, upstream, model=SPEC_MODEL):
+    """A spec record for one task. A draft that leaks is asked for once more with the
+    reason; a second leak is recorded with no spec, so the task is not asked about again
+    until SPEC or its SQL changes."""
+    user = model_prompt(task["target"], task["base"], upstream) + SPEC_ASK.format(
+        sql=task["reference"].strip()
+    )
+    rejected, text, cost = [], None, 0.0
+    for _ in range(2):
+        ask = user + (
+            f"\n\nYour last draft held {rejected[-1]}. No SQL at all." if rejected else ""
+        )
+        draft = brain.think(SPEC_SYSTEM, ask).strip()
+        cost += (getattr(brain, "last", None) or {}).get("cost_usd") or 0.0
+        why = leaks(draft, task["reference"])
+        if not why:
+            text = draft
+            break
+        rejected.append(why)
+    return {
+        "at": datetime.now(UTC).isoformat(timespec="seconds"), "target": task["target"],
+        "reference_hash": task["reference_hash"], "version": SPEC, "version_hash": spec_hash(),
+        "brain": f"claude:{model}", "spec": text, "hash": _hash(text) if text else None,
+        "rejected": rejected, "cost_usd": cost,
+    }  # fmt: skip
+
+
+def needs_spec(all_tasks, done, held):
+    """Tasks to write a spec for: the latest record under the current SQL had no spec and
+    sonnet's SQL failed the judge (opus settling it still counts: the text was too thin
+    for the rung meant to settle things), and no spec has been asked for yet."""
+    latest = {}
+    for r in done:
+        latest[(r["target"], r["reference_hash"])] = r
+    out = []
+    for t in all_tasks:
+        key = (t["target"], t["reference_hash"])
+        r = latest.get(key)
+        if key in held or not r or r.get("spec"):
+            continue
+        if any(
+            x["brain"] == "claude:sonnet" and "flags" in x and not x["passed"] for x in r["rungs"]
+        ):
+            out.append(t)
+    return out
+
+
+def tasks(db, project=None, held=None):
     """(tasks, {model: why it is not one}). A task is a model that reads other models only
     (no source()), has a description in its .yml, and is built with rows in `db` (two
     empty results are equal whatever the SQL). The task text is code's: the .yml
     description, then every column the built model has, with the .yml's note on it where
-    there is one."""
+    there is one, then the model's spec from `held` (`specs()`) when it has one."""
     import duckdb
     import yaml
 
@@ -133,11 +236,14 @@ def tasks(db, project=None):
                     f"- {c}" + (f": {' '.join(notes[c.lower()].split())}" if notes.get(c.lower()) else "")
                     for c in columns
                 )  # fmt: skip
-                text = f"{described}\n\nColumns, with exactly these names:\n{listed}"
+                base = f"{described}\n\nColumns, with exactly these names:\n{listed}"
+                spec = (held or {}).get((path.stem, _hash(sql))) or {}
+                text = f"{base}\n\n{SPEC_HEADING}\n{spec['spec']}" if spec.get("spec") else base
                 out.append({
                     "repo": "light-labs", "target": path.stem, "layer": layer,
-                    "category": category(sql), "upstream": upstream, "task": text,
-                    "task_hash": _hash(text), "reference": sql, "reference_hash": _hash(sql),
+                    "category": category(sql), "upstream": upstream, "task": text, "base": base,
+                    "task_hash": _hash(text), "spec": spec.get("hash"),
+                    "reference": sql, "reference_hash": _hash(sql),
                 })  # fmt: skip
     return out, skipped
 
@@ -300,6 +406,10 @@ def attempt(brain, spec, task, upstream, box, prior=None):
     if prior:
         user += RETRY.format(sql=prior["sql"] or "(no SQL)", why=scrub(prior["note"]))
     raw = brain.think(guts_man.system_prompt(user), user)
+    # His model leaves memory before DuckDB builds: 9 GB of it beside a 4 GB build put
+    # the 16 GB laptop under memory pressure. It loads again for the next task.
+    if hasattr(brain, "unload"):
+        brain.unload()
     sql = extract_sql(raw)
     flags, note = box.build(sql)
     last = getattr(brain, "last", None) or {}
@@ -351,6 +461,7 @@ def rebuild(task, local, spec, claude, db, work, ladder=LADDER, escalate=True):
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         **{k: task[k] for k in ("repo", "target", "layer", "category", "upstream", "task",
                                 "task_hash", "reference_hash")},
+        "spec": task.get("spec"),
         "local": spec, "prompt": PROMPT, "prompt_hash": prompt_hash(), "harness": HARNESS,
         "commit": config.git_state()[0], "reference_rows": rows,
         "rungs": rungs, "settled": settled, "passed": bool(settled), "capped": capped,
@@ -358,16 +469,20 @@ def rebuild(task, local, spec, claude, db, work, ladder=LADDER, escalate=True):
 
 
 def run(local, spec, claude, db, limit=TASKS, escalations=ESCALATIONS, only=(), record=None,
-        check=lambda: None, ladder=LADDER, project=None):  # fmt: skip
+        check=lambda: None, ladder=LADDER, project=None, spec_brain=None,
+        spec_limit=SPECS_A_NIGHT):  # fmt: skip
     """A night's work: up to `limit` tasks, at most `escalations` of them to Claude.
     Appends one record per task; returns (records, {task: why it was skipped}). `check`
-    is the heavy-job guard's, called before each task."""
+    is the heavy-job guard's, called before each task. With `spec_brain` (a callable
+    giving Claude), it then writes up to `spec_limit` specs for tasks the ladder could not
+    settle by sonnet (`needs_spec`); those are attempted on the next run."""
     record = Path(record or RECORD)
     record.parent.mkdir(parents=True, exist_ok=True)
     work = record.parent / "tmp"
     work.mkdir(exist_ok=True)
     out, spent = [], 0
-    every, skipped = tasks(db, project)
+    spec_path = record.parent / SPECS.name
+    every, skipped = tasks(db, project, specs(spec_path))
     for task in todo(every, records(record), spec, None, only):
         if len(out) >= limit:
             break
@@ -386,6 +501,19 @@ def run(local, spec, claude, db, limit=TASKS, escalations=ESCALATIONS, only=(), 
             with record.open("a") as f:
                 f.write(json.dumps(rec) + "\n")
         out.append(rec)
+    if spec_brain and not isinstance(local, Oracle):
+        from light_labs.evals import dbt_model as stage
+
+        for task in needs_spec(every, records(record), specs(spec_path))[:spec_limit]:
+            check()
+            try:
+                written = write_spec(
+                    task, spec_brain(), stage.upstream_context(db, task["upstream"])
+                )
+            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                break  # Claude could not be reached: the next run asks again
+            with spec_path.open("a") as f:
+                f.write(json.dumps(written) + "\n")
     return out, skipped
 
 
@@ -393,16 +521,19 @@ def scorecard(recs):
     """{(local brain, PROMPT): {category: row}} from the latest record per task: how many
     he wrote alone, how many each Claude rung settled, how many nobody did (`unsolved`:
     the task text may be too thin, see docs/guts-man.md) and how many stopped at the
-    night's cap before any Claude call (`capped`)."""
+    night's cap before any Claude call (`capped`). `spec` counts the tasks whose text
+    carried a Claude-written spec."""
     latest = {}
     for r in recs:
         latest[(r["local"], r["prompt"], r["target"])] = r
     out = {}
     for (local, prompt, _), r in sorted(latest.items()):
         row = out.setdefault((local, prompt), {}).setdefault(
-            r["category"], {"n": 0, "alone": 0, "settled": {}, "unsolved": 0, "capped": 0}
+            r["category"],
+            {"n": 0, "alone": 0, "settled": {}, "unsolved": 0, "capped": 0, "spec": 0},
         )
         row["n"] += 1
+        row["spec"] += bool(r.get("spec"))
         if r["settled"] == r["local"]:
             row["alone"] += 1
         elif r["settled"]:

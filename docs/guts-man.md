@@ -71,6 +71,10 @@ What goes to Claude: the task text, the upstream columns, the failed SQL and the
 error with single-quoted literals removed (a DuckDB error can quote a value from a row,
 and the database is the lab's real one). No rows. Gate source `guts-man/rebuild`.
 
+His model is unloaded after each answer and loads again for the next task: 9 GB of it
+beside a 4 GB build put the laptop under memory pressure and the guard stopped the first
+run at 6 of 10 tasks.
+
 A night is 10 tasks, at most 5 of them escalated; a task that fails after the fifth is
 recorded `capped` with his attempt only. The job is a heavy job (`guts-rebuild`): it
 refuses a busy machine and stops on heat or memory, and what it did not reach waits for
@@ -84,6 +88,7 @@ the next night.
 |---|---|
 | `target`, `layer`, `category`, `upstream`, `task` | the task as he read it |
 | `task_hash`, `reference_hash` | the task text and the committed SQL |
+| `spec` | the hash of the spec in the task text, or null |
 | `local`, `prompt`, `prompt_hash`, `harness`, `commit` | his model, the versions below, the lab commit |
 | `rungs` | per rung: `brain`, `sql`, `raw`, `flags`, `note`, tokens, latency, cost; or `error` |
 | `settled` | the brain whose candidate passed, or null |
@@ -91,14 +96,32 @@ the next night.
 
 A task is not attempted again until his model, `PROMPT`, `HARNESS`, the task text or the
 committed SQL changes: the local models answer the same way every time, so a repeat
-measures nothing. With 20 tasks in light-labs the first pass takes two nights; after
+measures nothing. With 27 tasks in light-labs the first pass takes three nights; after
 that the job finds nothing to do until one of those changes or another repo is added.
 
 `lab guts-man scorecard` reads the latest record per task, per model and `PROMPT`, then
 per category: `alone`, settled by each Claude rung, `unsolved` and `capped`. `unsolved`
 (opus failed too) points at the task text before it points at him: a description too
-thin to write the model from. Those models get a fuller description, which is a new task
-text and a new record.
+thin to write the model from.
+
+## Specs
+
+A task whose record shows sonnet's SQL failing gets a spec, whether or not opus then
+settled it: sonnet is the rung meant to settle things, so the text was too thin. At the
+end of a run sonnet reads the committed SQL and writes, in words, how the model is built:
+grain, joins, filters, each column's rule. At most 3 a night. Gate source
+`guts-man/spec`; the SQL is repo code, no rows are sent.
+
+The spec is appended to the task text under "How it is built:", which makes it a new
+task: it is attempted on the next run and recorded with the spec's hash in `spec`. The
+scorecard counts tasks that carried one, so what he writes from a description and what
+he writes from a spec stay apart.
+
+A spec may not carry the answer (`rebuild.leaks`): no code block or Jinja, no
+`SELECT ... FROM`, no line of the committed SQL of 30 characters or more. A draft that
+does is asked for once more with the reason; a second one is recorded as refused and the
+task keeps its plain text. One spec per model and committed SQL: a task that fails with
+its spec stays unsolved. Specs are in `var/guts_man/specs.jsonl`.
 
 ## Versions
 
@@ -106,9 +129,10 @@ text and a new record.
 |---|---|---|
 | `rebuild.PROMPT` | his persona and skills, `builder.model_prompt`, the retry text a Claude rung also reads | any of that text changes |
 | `rebuild.HARNESS` | `extract_sql` and the `refs` check | either changes |
+| `rebuild.SPEC` | the spec writer's prompt | it changes; every spec is then written again |
 
 Each record carries both and a hash of the prompt text; `tests/test_guts_man_rebuild.py`
-pins `PROMPT` to its hash. The `dbt-model` stage's 33 fixtures are hand-written models
+pins `PROMPT` and `SPEC` to their hashes. The `dbt-model` stage's 33 fixtures are hand-written models
 that are not in `analytics/`, so tuning his prompt on this record does not touch what a
 fight measures. Do not tune it on the stage's fixtures.
 
