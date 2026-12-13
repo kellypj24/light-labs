@@ -16,10 +16,30 @@ from light_labs.core.brain import Brain
 from light_labs.core.store import Store
 from light_labs.radar import cli as radar_cli
 
+# Env settings that put a robot's task on another model than its `model` in dln.json.
+MODEL_ENV = {
+    "Rush": ("RUSH_MODEL", "RUSH_MAIL_MODEL"),
+    "Guts Man": ("GUTS_MAN_MODEL",),
+    "Roll": ("ROLL_MODEL", "ROLL_CHORES_BRAIN", "ROLL_KEEP_BRAIN"),
+}
+
+
+def model_overrides(robot, env=None):
+    """[(variable, value)] for env settings that differ from the robot's dln.json model.
+    A fight's mega-man is the dln.json model (evals/fixtures.go robotBrain), so while one
+    of these is set the fight measures a model the robot is not running that task on."""
+    env = os.environ if env is None else env
+    plain = robot["model"].removeprefix("ollama:")
+    found = ((v, env.get(v, "")) for v in MODEL_ENV.get(robot["name"], ()))
+    return [(v, val) for v, val in found if val and val.removeprefix("ollama:") != plain]
+
 
 def cmd_roster(args):
     for r in config.roster():
         print(f"{r['dln']}  {r['name']:8} {r['status']:9} {r['model']:22} {r['job'][:60]}")
+        for var, value in model_overrides(r):
+            print(f"         {var}={value} differs from dln.json; a fight's mega-man is "
+                  f"{r['model']}")  # fmt: skip
 
 
 def cmd_skills(args):

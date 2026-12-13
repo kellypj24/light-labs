@@ -21,7 +21,7 @@ copy them, or the eval measures something the robot doesn't run. Smoke-test with
 3. **Checks, deterministic first**: format, length, required escalation, no invented past
    work, no promises of undecided work. Code checks anything code can check.
 4. **Judge second**, only for what code can't check, with a pinned rubric and model.
-5. **Contestants**: Mega Man (best local model), Proto Man (the challenger model), Bass (the
+5. **Contestants**: Mega Man (the model the stage's robot runs it on, from `dln.json`; none for a robot with no model), Proto Man (the challenger model), Bass (the
    cloud baseline). Record score, latency and cost per fixture for each.
 6. **Bar**: before the first run, write `bar:` in the stage YAML: `min_fixture_rate`,
    `max_gap` and a one-sentence `reason`. The runner records it on every sample and

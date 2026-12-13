@@ -1,12 +1,13 @@
 # Who fights. Roles follow the README's eval loop:
-#   mega-man - the local generalist: the model a robot runs on today
+#   mega-man - the model the stage's robot runs that stage on today, from dln.json: its
+#              weapon's brain for the stage, else the robot's model. No brain here: there
+#              is no lab-wide local model. A robot with no model has no mega-man.
 #   proto    - the challenger: a candidate local model trying to take Mega Man's slot
 #   bass     - the cloud baseline: the ceiling Mega Man is measured against
 #   mock     - no model; CI uses it to test the harness wiring only
 contestants:
   - name: mega-man
     role: mega-man
-    brain: ollama:llama3.1:8b
   - name: proto
     role: proto
     brain: ollama:gemma3:4b
@@ -14,6 +15,10 @@ contestants:
   - name: proto-coder
     role: proto
     brain: ollama:qwen2.5-coder:7b
+  # Rush's model, as a challenger on stages whose robot runs something else.
+  - name: proto-8b
+    role: proto
+    brain: ollama:llama3.1:8b
   # The largest model that fits PJ's 16 GB M1 Pro (about 9 GB loaded, alone).
   - name: proto-14b
     role: proto
