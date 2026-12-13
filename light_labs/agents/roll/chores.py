@@ -1,8 +1,8 @@
 """Roll's repo chores: Dependabot PRs in PJ's other repos.
 
-Roll has no merge rights yet. For each open Dependabot PR she answers one question (safe to
-merge with no human review?) by token probability (core/decide.py); that answer is
-recorded, never acted on. Code checks what code can (author, CI, mergeable, one merge per
+For each open Dependabot PR Roll answers one question (safe to merge with no human
+review?) by token probability (core/decide.py). The answer is recorded and, outside a tier
+she has earned (`Earned`), never acted on. Code checks what code can (author, CI, mergeable, one merge per
 directory per run, a daily cap). What passes goes to big brother: Claude through `claude
 -p` on PJ's subscription, cheapest model first (LADDER). Each rung answers MERGE, HOLD or
 ESCALATE; the review climbs only while the answer isn't settled (Chores.climb), so a
@@ -13,8 +13,8 @@ the head commit that was reviewed.
 Every decision is a queue item in var/roll/queue: merged ones are `sent`, holds stay
 pending for PJ until the PR is merged or closed on GitHub, and that outcome is recorded.
 The record (Roll's answer, every rung's verdict and critique, PJ's outcome) is the
-training data for a dependabot-merge stage; when Roll earns that weapon, big brother
-stops being called for the tiers she has earned.
+training data for a dependabot-merge stage. In a tier she has earned, her yes merges and
+big brother reviews it afterwards (`Chores.own`, `Chores.audit`).
 """
 
 import hashlib
@@ -196,7 +196,15 @@ def facts(pr):
     parsed = parse_title(pr["title"])
     files = [f["path"] for f in pr.get("files") or []]
     pkg, old, new, directory = parsed or (None, "", "", None)
+    # A grouped PR's packages, read before the notes are cut.
+    group = [] if parsed else evidence.group(pr.get("body"))
     size = jump(old, new) if parsed else "major"
+    if len({name for name, _, _ in group}) == 1:
+        # One dependency across directories (Dependabot's `group-by: dependency-name`;
+        # its title carries no versions): the same question as a single bump, so it takes
+        # the largest of its jumps. A group of several packages stays major.
+        sizes = [jump(a, b) for _, a, b in group]
+        size = next(s for s in ("major", "minor", "patch") if s in sizes)
     tier = size if all(_LOCK.search(f) for f in files) else "major"
     body = _BOILERPLATE.split(pr.get("body") or "", maxsplit=1)[0].strip()[:BODY_CHARS]
     if _RISK.search(body):
@@ -213,8 +221,7 @@ def facts(pr):
         "files": files,
         "checks": checks_state(pr.get("statusCheckRollup")),
         "jobs": jobs(pr.get("statusCheckRollup")),
-        # A grouped PR's packages, read before the notes are cut.
-        "group": [] if parsed else evidence.group(pr.get("body")),
+        "group": group,
         "mergeable": pr.get("mergeable"),
         "head": pr.get("headRefOid"),
         "branch": pr.get("headRefName"),
@@ -402,8 +409,9 @@ class Chores:
     `roll` may be None (no local model, or a fight is running)."""
 
     def __init__(self, repo, store, roll, big_brother, apply=False, cap=DAILY_CAP, admin=False,
-                 ladder=LADDER):  # fmt: skip
+                 ladder=LADDER, earned=None):  # fmt: skip
         self.repo, self.store, self.roll, self.admin = repo, store, roll, admin
+        self.earned = earned  # Earned, or None: every merge is big brother's
         self.big_brother, self.apply, self.cap, self.ladder = big_brother, apply, cap, ladder
         view = repo.gh_json("repo", "view", "--json", "nameWithOwner,defaultBranchRef")
         self.name, self.main = view["nameWithOwner"], view["defaultBranchRef"]["name"]
@@ -421,7 +429,7 @@ class Chores:
             for i in self.store.pending()
             if i.get("kind") == KIND and i["target"]["repo"] == self.name
         }
-        merged_dirs, out = set(), []
+        merged_dirs, out = set(), self.follow_up() if self.apply else []
         for pr in sorted(prs, key=lambda p: p["number"]):
             f = facts(pr)
             if (f["number"], f["head"]) in decided and not self.cleared(f):
@@ -455,6 +463,12 @@ class Chores:
                 self.store.journal(f"Roll could not answer on #{f['number']}: {e}")
         model = critique = question = None
         rungs = []
+        if not why and roll and self.earned and self.earned.has(f["tier"], roll):
+            # An earned tier: her yes merges and big brother audits it afterwards. Her no,
+            # or a veto over her yes, goes to the ladder below as before.
+            if not self.apply:
+                return f["number"], "would merge", self._note(f, roll, [], "", OWN)
+            return self.own(f, roll)
         if why:
             call, question = "HOLD", why
         else:
@@ -543,12 +557,17 @@ class Chores:
         directory since its head, so CI never ran against them (#288: a test that landed
         on main after the PR opened failed on duckdb 2.0). The PR waits for a rebase."""
         cmp = self.repo.gh_json("api", f"repos/{self.name}/compare/{f['head']}...{self.main}")
-        d = f["directory"].strip("/")
-        prefix = f"{d}/" if d else ".github/"
-        hit = [x["filename"] for x in cmp.get("files") or [] if x["filename"].startswith(prefix)]
+        # A grouped PR's title names one directory or none; its files say where it reaches.
+        dirs = [f["directory"]] if f["package"] else [str(Path(x).parent) for x in f["files"]]
+        prefixes = sorted({f"{d.strip('/.')}/" if d.strip("/.") else ".github/" for d in dirs})
+        hit = [
+            x["filename"] for x in cmp.get("files") or []
+            if x["filename"].startswith(tuple(prefixes))
+        ]  # fmt: skip
         if not hit:
             return None
-        return f"main changed {len(hit)} file(s) in {prefix} since CI ran; rebasing"
+        where = prefixes[0] if len(prefixes) == 1 else f"{len(prefixes)} directories"
+        return f"main changed {len(hit)} file(s) in {where} since CI ran; rebasing"
 
     def _note(self, f, roll, rungs, question, why):
         said = f"roll {roll['choice']} {roll['p_yes']:.2f}" if roll else "roll -"
@@ -557,10 +576,112 @@ class Chores:
         who = _path(rungs) or "code"
         return f"{f['jump']}, {said}, {who}: {question or why}"
 
+    def own(self, f, roll):
+        """Merge a PR on Roll's yes alone (the tier is earned), then audit it."""
+        tier = f["tier"]
+        grant = self.earned.grant(tier)
+        n = merges(self.store, grant) + 1
+        audit = "due" if audited(n, self.name, f) else "none"
+        why = f"{OWN}: the {tier} tier is earned (merge {n} since {grant['at'][:10]})"
+        item = self.store.enqueue(
+            KIND,
+            {"repo": self.name, "pr": f["number"], "head": f["head"]},
+            f"MERGE\nwhy: {why}",
+            f["title"],
+            roll=roll,
+            # No big_brother yet: an audit adds his review, and only then is this a label.
+            own={"tier": tier, "grant": grant["at"], "n": n},
+            audit=audit,
+            facts=f,
+            brain=roll["brain"],
+            commit=config.git_state()[0],
+        )
+        try:
+            self.merge(f, why, roll, None)
+        except GitError as e:
+            self.store.update(item["id"], escalate=f"merge failed: {e}", audit="none")
+            return f["number"], "hold", f"merge failed: {e}"
+        view = self.repo.gh_json("pr", "view", str(f["number"]), "--json", "mergeCommit")
+        sha = (view.get("mergeCommit") or {}).get("oid")
+        item = self.store.resolve(item["id"], "sent", reason=OWN, merge_commit=sha)
+        self.store.journal(f"merged {self.name}#{f['number']} ({OWN}, {tier} {n}): audit {audit}")
+        note = f"{OWN}, {tier} {n}, roll yes {roll['p_yes']:.2f}"
+        if audit == "due":
+            note += f"; audit: {self.audit(item) or 'waiting on big brother'}"
+            if not self.earned.grant(tier):
+                note += f"; {tier} is back to shadow"
+        return f["number"], "merged", note
+
+    def audit(self, item):
+        """Big brother's review of a PR Roll merged alone: the same ladder reading the same
+        text as a review before a merge, so his verdict is a label like any other. A HOLD
+        is a false yes and returns the tier to shadow. None when Claude could not be
+        reached: the audit stays due and the next run asks again."""
+        f, roll = item["facts"], item["roll"]
+        rungs = self.climb(f, f"{state(f)}\n\nRoll answered: {roll['choice']}.")
+        last = rungs[-1]
+        if last["verdict"] == "ESCALATE" and last["question"] == FAILED:
+            return None
+        call, question = last["verdict"], last["question"]
+        if call == "ESCALATE":
+            call, question = "HOLD", f"no model could decide: {question}"
+        self.store.amend(
+            "sent", item["id"], audit="done", ladder=rungs,
+            big_brother={"model": last["model"], "verdict": call, "why": last["why"],
+                         "critique": last["critique"], "review": REVIEW,
+                         "prompt": review_prompt(), "question": question},
+        )  # fmt: skip
+        t = item["target"]
+        self.store.journal(f"audited {t['repo']}#{t['pr']} ({_path(rungs)}): {call} {question}")
+        if call == "HOLD":
+            self.earned.revoke(
+                item["own"]["tier"], f"audit HOLD: {question} ({last['why']})", t["repo"], t["pr"]
+            )
+        return f"{call} ({_path(rungs)})"
+
+    def main_ci(self, item):
+        """main's checks on the commit her merge made: red returns the tier to shadow.
+        Left open while a check is still running."""
+        sha = item["merge_commit"]
+        got = self.repo.gh_json("api", f"repos/{self.name}/commits/{sha}/check-runs")
+        runs = got.get("check_runs") or []
+        red = sorted(r["name"] for r in runs if r.get("conclusion") in ("failure", "timed_out"))
+        t = item["target"]
+        if red:
+            self.store.amend("sent", item["id"], main_ci="fail")
+            self.earned.revoke(
+                item["own"]["tier"], f"main's CI failed on her merge: {', '.join(red)}",
+                t["repo"], t["pr"],
+            )  # fmt: skip
+        elif runs and all(r.get("status") == "completed" for r in runs):
+            self.store.amend("sent", item["id"], main_ci="pass")
+        elif not runs and item["resolved"] < _ago(days=1):
+            self.store.amend("sent", item["id"], main_ci="none")  # no workflow ran on it
+
+    def follow_up(self):
+        """Rows for tiers her earlier merges have since lost: audits Claude could not be
+        reached for, and main's CI on each merge commit."""
+        if not self.earned:
+            return []
+        before = len(self.earned.revoked())
+        for path in sorted((self.store.root / "queue/sent").glob("*.json")):
+            item = json.loads(path.read_text())
+            if not item.get("own") or item["target"]["repo"] != self.name:
+                continue
+            if item.get("audit") == "due":
+                self.audit(item)
+            if item.get("merge_commit") and not item.get("main_ci"):
+                self.main_ci(item)
+        return [
+            (r["pr"], "revoked", f"{r['tier']} is back to shadow: {r['why']}")
+            for r in self.earned.revoked()[before:]
+        ]
+
     def merge(self, f, why, roll, model):
-        """Squash-merge the head commit big brother reviewed; a new push makes gh refuse."""
+        """Squash-merge the head commit that was reviewed; a new push makes gh refuse."""
         said = f"Roll {roll['choice']} ({roll['p_yes']:.2f})" if roll else "Roll no answer"
-        body = f"{why}\n\nMerged by Roll (light-labs) on claude:{model}'s review. {said}."
+        by = f"on claude:{model}'s review" if model else "on her own answer"
+        body = f"{why}\n\nMerged by Roll (light-labs) {by}. {said}."
         # --admin skips a required human review only; required checks have no bypass.
         admin = ("--admin",) if self.admin else ()
         self.repo.gh(
@@ -573,7 +694,7 @@ class Chores:
         )  # fmt: skip
 
     def merged_today(self):
-        since = (datetime.now(UTC) - timedelta(days=1)).isoformat(timespec="seconds")
+        since = _ago(days=1)
         sent = (self.store.root / "queue/sent").glob("*.json")
         items = (json.loads(p.read_text()) for p in sent)
         return sum(1 for i in items if i.get("kind") == KIND and i.get("resolved", "") >= since)
@@ -599,6 +720,101 @@ class Chores:
                 self.store.resolve(item["id"], "sent", reason=f"merged by {who}")
             else:
                 self.store.resolve(item["id"], "rejected", reason="closed")
+
+
+def _ago(**delta):
+    return (datetime.now(UTC) - timedelta(**delta)).isoformat(timespec="seconds")
+
+
+# The reason on a PR Roll merged with no review before it. Not "merged by ...": `outcome`
+# reads that prefix as PJ's merge.
+OWN = "roll merged on her own"
+# Every one of her merges is audited up to this many under a grant, then one in AUDIT_ONE_IN.
+AUDIT_ALL = 30
+AUDIT_ONE_IN = 5
+
+
+def audited(n, repo, f):
+    """True when her `n`th merge under a grant gets big brother's review afterwards. Past
+    the first AUDIT_ALL it is a hash of the PR and its head: neither model picks, and the
+    same PR gets the same answer."""
+    if n <= AUDIT_ALL:
+        return True
+    digest = hashlib.sha256(f"{repo}#{f['number']}@{f['head']}".encode()).hexdigest()
+    return int(digest, 16) % AUDIT_ONE_IN == 0
+
+
+def merges(store, grant):
+    """How many PRs she has merged alone under this grant."""
+    sent = (json.loads(p.read_text()) for p in (store.root / "queue/sent").glob("*.json"))
+    return sum(1 for i in sent if (i.get("own") or {}).get("grant") == grant["at"])
+
+
+class Earned:
+    """The tiers Roll merges alone, in var/roll/earned.json: {tier: {grant, past,
+    revoked}}. A grant is for one brain, ANSWER and HARNESS and ends when any of them
+    changes or the tier is revoked; either way the tier goes back to shadow and has to be
+    earned again. `live` is the tiers PJ has switched on (ROLL_CHORES_EARNED): a grant
+    for a tier outside it is recorded and merges nothing."""
+
+    def __init__(self, path, live=()):
+        self.path, self.live = Path(path), set(live)
+
+    def _load(self):
+        return json.loads(self.path.read_text()) if self.path.exists() else {}
+
+    def _save(self, state):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(state, indent=2) + "\n")
+
+    def grant(self, tier):
+        return (self._load().get(tier) or {}).get("grant")
+
+    def revoked(self):
+        """Every revocation, oldest first."""
+        rows = [r | {"tier": t} for t, s in self._load().items() for r in s.get("revoked", [])]
+        return sorted(rows, key=lambda r: r["at"])
+
+    def since(self, tier):
+        """When the tier last went back to shadow, or None: live answers before it do not
+        count toward earning it again."""
+        s = self._load().get(tier) or {}
+        ends = [r["at"] for r in s.get("revoked", [])] + [g["ended"] for g in s.get("past", [])]
+        return max(ends, default=None)
+
+    def offer(self, tier, who, earned, reading=None):
+        """Keep, end or make the tier's grant. `who` is (brain, ANSWER, HARNESS) as it
+        runs now; `earned` whether the measurements say the tier is earned under it. A
+        standing grant is not measured again: after it only her yeses that are audited
+        get a label, so agreement on live PRs no longer means what it did in shadow."""
+        state = self._load()
+        s = state.setdefault(tier, {"grant": None, "past": [], "revoked": []})
+        g = s["grant"]
+        if g and [g["brain"], g["answer"], g["harness"]] != list(who):
+            s["past"].append(g | {"ended": _ago(), "why": "brain, ANSWER or HARNESS changed"})
+            g = s["grant"] = None
+        if not g and earned:
+            g = s["grant"] = {"at": _ago(), "brain": who[0], "answer": who[1],
+                              "harness": who[2], "reading": reading}  # fmt: skip
+        self._save(state)
+        return g
+
+    def has(self, tier, roll):
+        """True when her answer `roll` merges a PR of this tier with no review first."""
+        g = self.grant(tier)
+        return bool(
+            tier in self.live and g and roll["final"] == "yes"
+            and [g["brain"], g["answer"], g["harness"]]
+            == [roll["brain"], roll["answer"], roll["harness"]]
+        )  # fmt: skip
+
+    def revoke(self, tier, why, repo, pr):
+        state = self._load()
+        s = state.setdefault(tier, {"grant": None, "past": [], "revoked": []})
+        s["revoked"].append({"at": _ago(), "why": why, "repo": repo, "pr": pr,
+                             "grant": (s["grant"] or {}).get("at")})  # fmt: skip
+        s["grant"] = None
+        self._save(state)
 
 
 def climb(f, told, ladder, big_brother):
@@ -693,16 +909,17 @@ def asked(roll):
     return f"{brain} #{roll['answer']}" if roll.get("answer") else brain
 
 
-def scorecard(store):
+def scorecard(store, since=None):
     """{who answered: {tier: row}}: Roll's answers against big brother's and PJ's, per
     brain and prompt (`asked`), then per tier: what she has to earn. One row per PR, its
     latest review by that brain: a PR decided again after a rebase is still one PR. A
     review Claude never answered (`unreached`) is left out. `settled` counts reviews by
     the rung that decided them, `calls` every rung asked: the gap is what climbing cost.
-    Records from before the ladder count as one call."""
+    Records from before the ladder count as one call. `since`: only reviews from then on
+    (a tier back in shadow is earned on answers after it lost the tier)."""
     latest = {}
     for item in reviews(store):
-        if item.get("roll") and not unreached(item):
+        if item.get("roll") and not unreached(item) and item["created"] >= (since or ""):
             t = item["target"]
             latest[(asked(item["roll"]), t["repo"], t["pr"])] = item
     rows = {}
@@ -958,6 +1175,35 @@ def earning(stage, answers, shadow):
     }  # fmt: skip
 
 
+def standing(store, spec, home, live=()):
+    """(reading, Earned): where patch stands for the brain `spec` as it runs now, and the
+    grants on file brought up to date with it (Earned.offer). `home` is var/roll; her
+    challenge answers are in challenges/answers.jsonl, the latest per fixture."""
+    stage = config.REPO / "evals/stages/dependabot-merge.yaml"
+    fixtures = [
+        json.loads(line.strip()[2:])
+        for line in stage.read_text().splitlines()
+        if line.startswith("  - {")
+    ]
+    said, answers = {}, Path(home) / "challenges/answers.jsonl"
+    for line in answers.read_text().splitlines() if answers.exists() else []:
+        a = json.loads(line)
+        if (a["brain"], a["answer"], a["harness"]) == (spec, ANSWER, HARNESS):
+            said[a["id"]] = a
+    earned = Earned(Path(home) / "earned.json", live)
+    card = scorecard(store, since=earned.since("patch"))
+    shadow = card.get(f"{spec} #{ANSWER} + harness {HARNESS}", {}).get("patch")
+    e = earning(fixtures, said, shadow)
+    e["grant"] = earned.offer(
+        "patch", (spec, ANSWER, HARNESS), e["earned"],
+        reading={"bound": round(e["bound"], 5), "asked": e["asked"], "shadow": e["shadow"]},
+    )  # fmt: skip
+    e["live"] = "patch" in earned.live
+    e["merges"] = merges(store, e["grant"]) if e["grant"] else 0
+    e["revoked"] = [r for r in earned.revoked() if r["tier"] == "patch"]
+    return e, earned
+
+
 def repos(spec):
     """[(path, admin)] from ROLL_CHORES_REPOS: comma-separated checkouts, `:admin` on one
     whose merges go past a required review (docs/roll-chores.md)."""
@@ -971,7 +1217,7 @@ def repos(spec):
 _RUNNING = threading.Lock()
 
 
-def run_all(store, spec, roll_spec, apply=False, ladder=LADDER):
+def run_all(store, spec, roll_spec, apply=False, ladder=LADDER, earned=None):
     """Chores over every configured repo: [(repo name, rows or an error string)]. None
     when a run is already going (the Telegram command and the schedule can overlap)."""
     from light_labs import gitops
@@ -984,7 +1230,7 @@ def run_all(store, spec, roll_spec, apply=False, ladder=LADDER):
             try:
                 repo = gitops.Repo(path)
                 run = Chores(repo, store, roll_brain(roll_spec), big_brother(repo.path),
-                             apply=apply, admin=admin, ladder=ladder)  # fmt: skip
+                             apply=apply, admin=admin, ladder=ladder, earned=earned)  # fmt: skip
                 out.append((run.name, run.run()))
             except (GitError, OSError) as e:
                 out.append((path.name, str(e)[:300]))
@@ -1010,6 +1256,6 @@ def summary(results, apply=True):
             f"{name}: " + (", ".join(f"{n} {a}" for a, n in count.items()) or "nothing open")
         )
         for number, action, note in rows:
-            if action in ("merged", "would merge", "hold"):
+            if action in ("merged", "would merge", "hold", "revoked"):
                 lines.append(f"  #{number} {action}: {note[:160]}")
     return ("Roll: chores done.\n" if apply else "Roll: chores, dry run.\n") + "\n".join(lines)

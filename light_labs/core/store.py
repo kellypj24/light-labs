@@ -61,6 +61,13 @@ class Store:
         self._path("pending", item_id).write_text(json.dumps(item, indent=2) + "\n")
         return item
 
+    def amend(self, bucket, item_id, **fields):
+        """Add to a resolved item's record (a review made after the merge)."""
+        path = self._path(bucket, item_id)
+        item = json.loads(path.read_text()) | fields
+        path.write_text(json.dumps(item, indent=2) + "\n")
+        return item
+
     def resolve(self, item_id, outcome, **extra):
         item = self.get(item_id)
         item.update(extra, resolved=now())

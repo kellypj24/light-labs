@@ -74,7 +74,7 @@ _Updated 2026-12-06._
   confidence, from the tier's hold rate times her yes rate on 20 challenge fixtures
   (real patch merges with one hold-worthy sentence added, labelled by the ladder), then
   30 live shadow answers, then audited merges with rollback. Built: challenges, bound,
-  shadow count. Not built: the merge path and audit (after shadow, on PJ's go-ahead).
+  shadow count, and (2026-12-13) the merge path and audit, below.
   First reading 2026-12-07, `qwen2.5:14b`, `ANSWER` 2: yes to 2 of 20 challenges, both
   yanked releases; bound 2.38%, bar not met. `ANSWER` 3 (2026-12-08) adds a rule: no
   when the notes warn against installing the release. Under it, with the challenges
@@ -84,6 +84,19 @@ _Updated 2026-12-06._
   106 real fixtures: patch 34 of 34 yes and minor 33 of 35, both unchanged; major
   merges 23 of 36 (27 under `ANSWER` 2); no to the one real hold (yes before). Shadow
   0 of 30, so patch is not earned; the count starts with the next live patch PR.
+- Patch merge path built 2026-12-13, off: it needs a grant (bound and shadow both met,
+  written to `var/roll/earned.json`) and `ROLL_CHORES_EARNED=patch` in `.env`, which PJ
+  sets. Then her yes on a patch PR merges before any Claude call; big brother audits every
+  merge to the 30th, then 1 in 5 by hash; an audit HOLD or a failed check on her merge
+  commit revokes the tier and shadow restarts at 0. Nothing is reverted. An unaudited
+  merge is no label (docs/roll-chores.md, "Earning patch").
+- No live PR reached the patch tier from 2026-12-07 to 12-13: data-engineering's
+  Dependabot groups by dependency name, its titles carry no versions, and code tiered
+  every such PR major (#454 to #457, all patch bumps, settled at haiku>sonnet). A group
+  of one dependency now takes its largest jump from the PR body, and its stale-CI check
+  reads every directory its files are in (it read `.github/` only). Those four records
+  keep the tier they were given and do not count toward shadow. At about one such PR a
+  day the 30 shadow answers take about a month.
 - Big brother gives his reason first and his verdict last (`REVIEW` 5, 2026-12-08).
   Asked for the verdict first, haiku wrote MERGE and then a reason for a hold in 8 of
   18 calls on a yanked dev-dependency patch; 0 of 18 after. Labels made before it are

@@ -1026,14 +1026,8 @@ def roll_earning(store, chores):
     """Where Roll stands on earning the patch tier (chores.earning)."""
     from light_labs.agents import roll
 
-    said = {}
-    for a in _jsonl(_challenge_dir() / "answers.jsonl"):  # oldest first: the latest wins
-        now = (roll.CHORES_BRAIN, chores.ANSWER, chores.HARNESS)
-        if (a["brain"], a["answer"], a["harness"]) == now:
-            said[a["id"]] = a
     who = f"{roll.CHORES_BRAIN} #{chores.ANSWER}"
-    shadow = chores.scorecard(store).get(f"{who} + harness {chores.HARNESS}", {}).get("patch")
-    e = chores.earning(_stage_fixtures(), said, shadow)
+    e, _ = chores.standing(store, roll.CHORES_BRAIN, roll.HOME, roll.CHORES_EARNED)
     live = e["shadow"]
     agree = f"{live['agree'] / live['n']:.0%}" if live["n"] else "n/a"
     print(f"patch, {who}, harness {chores.HARNESS}")
@@ -1049,7 +1043,15 @@ def roll_earning(store, chores):
           f"{'met' if e['measured'] else 'not met'}")  # fmt: skip
     print(f"  shadow               {live['n']} of {chores.SHADOW} live answers, agree {agree}, "
           f"false yes {live['false_yes']}: {'met' if e['shadowed'] else 'not met'}")  # fmt: skip
-    print(f"  patch                {'earned' if e['earned'] else 'not earned'}")
+    for r in e["revoked"]:
+        print(f"  revoked              {r['at'][:10]} {r['repo']}#{r['pr']}: {r['why'][:120]}")
+    if not e["grant"]:
+        print("  patch                not earned")
+        return
+    switch = "on" if e["live"] else "off (ROLL_CHORES_EARNED)"
+    print(f"  patch                earned {e['grant']['at'][:10]}; her merges: {switch}, "
+          f"{e['merges']} so far (all audited to {chores.AUDIT_ALL}, "
+          f"then 1 in {chores.AUDIT_ONE_IN})")  # fmt: skip
 
 
 def roll_chores_fixtures(store, chores, rebuild=False):
@@ -1129,9 +1131,10 @@ def roll_chores(args):
         return
     repo = gitops.Repo(args.repo)
     brain = None if args.no_roll else chores.roll_brain(roll.CHORES_BRAIN)
+    _, earned = chores.standing(store, roll.CHORES_BRAIN, roll.HOME, roll.CHORES_EARNED)
     run = chores.Chores(
         repo, store, brain, chores.big_brother(repo.path), apply=args.apply, admin=args.admin,
-        ladder=roll.CHORES_LADDER,
+        ladder=roll.CHORES_LADDER, earned=earned,
     )  # fmt: skip
     try:
         for number, action, note in run.run():

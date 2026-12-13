@@ -34,6 +34,7 @@ class FakeRepo:
     def __init__(self, prs, states=None, main_files=()):
         self.prs, self.states, self.calls = prs, states or {}, []
         self.main_files, self.authors = list(main_files), ["dependabot[bot]"]
+        self.runs = [{"name": "test", "status": "completed", "conclusion": "success"}]
 
     def gh_json(self, *args):
         if args[:2] == ("repo", "view"):
@@ -42,6 +43,10 @@ class FakeRepo:
             return {"files": [{"filename": f} for f in self.main_files]}
         if args[:2] == ("pr", "list"):
             return self.prs
+        if args[0] == "api" and args[1].endswith("/check-runs"):
+            return {"check_runs": self.runs}
+        if args[:2] == ("pr", "view") and args[-1] == "mergeCommit":
+            return {"mergeCommit": {"oid": f"m{args[2]}"}}
         if args[:2] == ("pr", "view") and args[-1] == "commits":
             return {"commits": [{"authors": [{"login": a}]} for a in self.authors]}
         if args[:2] == ("pr", "view"):
@@ -92,9 +97,22 @@ class ChoresTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def chores(self, repo, raw=MERGE, apply=True, roll=None, cap=10, admin=False, by=None):
+    def chores(self, repo, raw=MERGE, apply=True, roll=None, cap=10, admin=False, by=None,
+               earned=None):  # fmt: skip
         self.brother = Brother(raw, by)
-        return chores.Chores(repo, self.store, roll or Roll(0.9), self.brother, apply, cap, admin)
+        return chores.Chores(
+            repo, self.store, roll or Roll(0.9), self.brother, apply, cap, admin, earned=earned
+        )
+
+    def earned(self, live=("patch",), brain=None):
+        """Patch granted to the fake Roll (her records name no model)."""
+        earned = chores.Earned(self.store.root / "earned.json", live)
+        earned.offer("patch", (brain, chores.ANSWER, chores.HARNESS), True)
+        return earned
+
+    def sent(self):
+        items = [json.loads(p.read_text()) for p in self.store.root.glob("queue/sent/*.json")]
+        return sorted(items, key=lambda i: i["target"]["pr"])
 
     def test_title_and_jump(self):
         self.assertEqual(
@@ -378,6 +396,142 @@ class ChoresTest(unittest.TestCase):
         e = chores.earning(held + hard, no, shadow)
         self.assertEqual((e["holds"], round(e["base"], 3), e["measured"]), (1, 0.132, True))
         self.assertFalse(chores.earning(held + hard, no | {"c0": yes}, shadow)["measured"])
+
+    def test_an_earned_tier_merges_on_her_yes_and_is_audited_afterwards(self):
+        repo = FakeRepo([pr(7, "Bump dbt-core from 1.12.5 to 1.12.6 in /t")])
+        earned = self.earned()
+        ((_, action, note),) = self.chores(repo, earned=earned).run()
+        self.assertEqual(action, "merged")
+        self.assertIn("audit: MERGE (haiku)", note)
+        # The merge comes before any call to big brother, pinned to the head she read.
+        merge = next(c for c in repo.calls if c[:2] == ("pr", "merge"))
+        self.assertEqual(merge[merge.index("--match-head-commit") + 1], "sha7")
+        self.assertIn("on her own answer", merge[merge.index("--body") + 1])
+        (item,) = self.sent()
+        self.assertEqual(item["reason"], chores.OWN)
+        self.assertEqual(
+            item["own"], {"tier": "patch", "grant": earned.grant("patch")["at"], "n": 1}
+        )
+        self.assertEqual((item["audit"], item["merge_commit"]), ("done", "m7"))
+        self.assertEqual(item["big_brother"]["verdict"], "MERGE")
+        self.assertEqual(item["big_brother"]["review"], chores.REVIEW)
+        # An audited merge is a label like any other review.
+        self.assertEqual(chores.outcome(item), ("merge", "claude"))
+        self.assertEqual(chores.scorecard(self.store)[WHO]["patch"]["n"], 1)
+        self.assertTrue(earned.grant("patch"))
+
+    def test_an_earned_tier_changes_nothing_for_her_no_a_veto_or_another_tier(self):
+        earned = self.earned()
+        repo = FakeRepo([pr(7, "Bump dbt-core from 1.12.5 to 1.12.6 in /t")])
+        self.chores(repo, roll=Roll(0.2), earned=earned).run()
+        self.assertNotIn("own", self.sent()[0])  # her no: big brother merged it
+        repo = FakeRepo([pr(8, "Bump dbt-core from 1.12.5 to 1.13.0 in /u")])
+        self.chores(repo, earned=earned).run()
+        self.assertNotIn("own", self.sent()[1])  # minor is not earned
+        self.assertEqual(self.brother.models, ["haiku", "sonnet"])
+
+    def test_a_grant_needs_pjs_switch_and_the_versions_it_was_made_for(self):
+        title = "Bump dbt-core from 1.12.5 to 1.12.6 in /t"
+        self.chores(FakeRepo([pr(7, title)]), earned=self.earned(live=())).run()
+        self.assertNotIn("own", self.sent()[0])
+        other = self.earned(brain="ollama:other")
+        self.chores(FakeRepo([pr(8, title.replace("/t", "/u"))]), earned=other).run()
+        self.assertNotIn("own", self.sent()[1])
+        # A grant ends when her brain, ANSWER or HARNESS changes, and is not made again
+        # until the tier is earned under the new ones. A standing grant is not re-measured.
+        earned = self.earned()
+        at = earned.grant("patch")["at"]
+        self.assertEqual(
+            earned.offer("patch", (None, chores.ANSWER, chores.HARNESS), False)["at"], at
+        )
+        self.assertIsNone(earned.offer("patch", (None, chores.ANSWER + 1, chores.HARNESS), False))
+        self.assertIsNotNone(earned.since("patch"))
+
+    def test_an_audit_hold_returns_the_tier_to_shadow(self):
+        earned = self.earned()
+        hold = "why: the notes say the release was yanked\nroll: wrong\nverdict: HOLD: yanked?"
+        repo = FakeRepo([pr(7, "Bump dbt-core from 1.12.5 to 1.12.6 in /t")])
+        ((_, action, note),) = self.chores(repo, raw=hold, earned=earned).run()
+        self.assertEqual(action, "merged")  # it is merged; the audit came after
+        self.assertIn("audit: HOLD (haiku>sonnet); patch is back to shadow", note)
+        self.assertIsNone(earned.grant("patch"))
+        (r,) = earned.revoked()
+        self.assertEqual((r["tier"], r["repo"], r["pr"]), ("patch", "pj/de", 7))
+        self.assertIn("yanked", r["why"])
+        # Her false yes is on the record, and before the point shadow counts again from.
+        self.assertEqual(chores.scorecard(self.store)[WHO]["patch"]["false_yes"], 1)
+        self.assertEqual(chores.scorecard(self.store, since="9999"), {})
+        self.assertFalse(earned.offer("patch", (None, chores.ANSWER, chores.HARNESS), False))
+        # The next patch PR goes to the ladder first.
+        repo = FakeRepo([pr(8, "Bump dbt-core from 1.12.5 to 1.12.6 in /u")])
+        self.chores(repo, earned=earned).run()
+        self.assertNotIn("own", self.sent()[1])
+
+    def test_an_audit_claude_could_not_answer_is_asked_again_next_run(self):
+        earned = self.earned()
+        repo = FakeRepo([pr(7, "Bump dbt-core from 1.12.5 to 1.12.6 in /t")])
+        down = dict.fromkeys(chores.LADDER, RuntimeError("claude: not logged in"))
+        ((_, action, note),) = self.chores(repo, by=down, earned=earned).run()
+        self.assertEqual(action, "merged")
+        self.assertIn("waiting on big brother", note)
+        self.assertEqual(self.sent()[0]["audit"], "due")
+        self.assertEqual(chores.fixtures(self.store, None), [])  # no label yet
+        self.assertEqual(self.chores(FakeRepo([]), earned=earned).run(), [])
+        self.assertEqual(self.sent()[0]["audit"], "done")
+
+    def test_main_going_red_on_her_merge_returns_the_tier_to_shadow(self):
+        earned = self.earned()
+        repo = FakeRepo([pr(7, "Bump dbt-core from 1.12.5 to 1.12.6 in /t")])
+        self.chores(repo, earned=earned).run()
+        self.assertNotIn("main_ci", self.sent()[0])  # read on the next run
+        repo = FakeRepo([])
+        repo.runs = [{"name": "test", "status": "in_progress", "conclusion": None}]
+        self.assertEqual(self.chores(repo, earned=earned).run(), [])
+        repo.runs = [{"name": "test", "status": "completed", "conclusion": "failure"}]
+        ((number, action, note),) = self.chores(repo, earned=earned).run()
+        self.assertEqual((number, action), (7, "revoked"))
+        self.assertIn("main's CI failed on her merge: test", note)
+        self.assertEqual(self.sent()[0]["main_ci"], "fail")
+        self.assertIsNone(earned.grant("patch"))
+        self.assertIn("#7 revoked", chores.summary([("pj/de", [(number, action, note)])]))
+
+    def test_every_merge_is_audited_to_thirty_then_one_in_five_by_hash(self):
+        f = {"number": 7, "head": "sha7"}
+        self.assertTrue(chores.audited(chores.AUDIT_ALL, "pj/de", f))
+        picks = [chores.audited(31, "pj/de", {"number": n, "head": f"sha{n}"}) for n in range(1000)]
+        self.assertTrue(150 < sum(picks) < 250)
+        self.assertEqual(chores.audited(31, "pj/de", f), chores.audited(99, "pj/de", f))
+        # A merge that is not audited has no label: no fixture, no scorecard row.
+        earned = self.earned()
+        repo = FakeRepo([pr(7, "Bump dbt-core from 1.12.5 to 1.12.6 in /t")])
+        with mock.patch.object(chores, "audited", return_value=False):
+            ((_, action, _),) = self.chores(repo, earned=earned).run()
+        self.assertEqual((action, self.brother.models), ("merged", []))
+        self.assertEqual(self.sent()[0]["audit"], "none")
+        self.assertEqual(chores.fixtures(self.store, None), [])
+        self.assertEqual(chores.scorecard(self.store), {})
+        self.assertEqual(chores.merges(self.store, earned.grant("patch")), 1)
+
+    def test_one_dependency_across_directories_takes_its_largest_jump(self):
+        p = pr(9, "feat(deps): bump boto3 in /orchestration/dagster",
+               files=("orchestration/dagster/uv.lock", "orchestration/prefect/uv.lock"))  # fmt: skip
+        p["body"] = (
+            "Bumps [boto3](https://github.com/boto/boto3) in `/orchestration/dagster`.\n\n"
+            "Updates `boto3` from 1.44.13 to 1.44.18\n\nUpdates `boto3` from 1.44.12 to 1.44.18\n"
+        )
+        f = chores.facts(p)
+        self.assertEqual((f["jump"], f["tier"], f["package"]), ("patch", "patch", None))
+        p["body"] = p["body"].replace("1.44.12 to 1.44.18", "1.43.0 to 1.44.18")
+        self.assertEqual(chores.facts(p)["tier"], "minor")
+        # main moving in any directory the PR's files are in makes its CI stale.
+        p["body"] = p["body"].replace("1.43.0", "1.44.12")
+        repo = FakeRepo([p], main_files=["orchestration/prefect/flows/x.py"])
+        ((_, action, note),) = self.chores(repo).run()
+        self.assertEqual(action, "hold")
+        self.assertIn("since CI ran", note)
+        repo = FakeRepo([p], main_files=["orchestration/airflow/x.py"])
+        self.assertEqual(self.chores(repo).run()[0][1], "merged")
+        self.assertEqual(self.brother.models, ["haiku"])  # a patch again: haiku alone
 
     def test_code_holds_make_no_fixture(self):
         self.chores(FakeRepo([pr(9, "Bump b from 1.0 to 1.1", checks=RED)])).run()
