@@ -98,6 +98,10 @@ def _records(dirs):
                 yield key, project, transcript, n, redact(line)
 
 
+# analytics/models/staging/stg_claude_records__parsed.sql, as dbt names it.
+PARSED = ("staging", "stg_claude_records__parsed")
+
+
 def redact_archive(root):
     """Rewrite archived transcripts that still hold a secret; the live ones are Claude Code's."""
     changed = 0
@@ -119,6 +123,16 @@ def _redact_stored(con):
     updates = [(redact(text), key) for key, text in found if redact(text) != text]
     if updates:
         con.executemany("UPDATE raw.claude_records SET record = ? WHERE record_key = ?", updates)
+        # dbt stores each record's fields once (stg_claude_records__parsed, append-only):
+        # drop the copies made before the redaction, and the next build parses these again.
+        schema, table = PARSED
+        if con.execute(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
+            [schema, table],
+        ).fetchone():
+            con.executemany(
+                f"DELETE FROM {schema}.{table} WHERE record_key = ?", [(k,) for _, k in updates]
+            )
     return len(updates)
 
 

@@ -35,10 +35,28 @@ models:
       - name: is_human_prompt
         description: A prompt PJ typed, not a tool result, command expansion or subagent brief
 
+  - name: stg_claude_records__parsed
+    description: >
+      The fields of each transcript record, parsed once and stored (incremental, append).
+      Read stg_claude_records, which adds `project`.
+    columns:
+      - name: record_key
+        description: sha256 of the transcript line
+        tests:
+          - unique
+          - not_null
+      - name: folder
+        description: >
+          Top-level folder under the home directory the record ran in; `home`,
+          `claude-config` or `scratch` otherwise; NULL without a working directory
+
 unit_tests:
-  - name: projects_from_working_directories
-    description: Subfolders count as their project, worktrees as their repo, the rest as buckets.
-    model: stg_claude_records
+  - name: folders_from_working_directories
+    description: Subfolders count as their top-level folder, the rest as buckets.
+    model: stg_claude_records__parsed
+    overrides:
+      macros:
+        is_incremental: false
     given:
       - input: source('raw', 'claude_records')
         rows:
@@ -52,11 +70,30 @@ unit_tests:
           - {record_key: i, project_dir: d, transcript: s.jsonl, line_no: 8, record: '{"cwd": "/Users/u/light-labs/.claude/worktrees/agent-1/analytics"}'}
     expect:
       rows:
-        - {record_key: a, project: light-labs, worktree: light-labs}
-        - {record_key: b, project: light-labs, worktree: light-labs-bar}
-        - {record_key: c, project: home, worktree: null}
-        - {record_key: e, project: claude-config, worktree: null}
-        - {record_key: f, project: scratch, worktree: null}
-        - {record_key: g, project: data-engineering, worktree: data-engineering}
-        - {record_key: h, project: null, worktree: null}
-        - {record_key: i, project: light-labs, worktree: light-labs/.claude/worktrees/agent-1}
+        - {record_key: a, folder: light-labs, worktree: light-labs}
+        - {record_key: b, folder: light-labs-bar, worktree: light-labs-bar}
+        - {record_key: c, folder: home, worktree: null}
+        - {record_key: e, folder: claude-config, worktree: null}
+        - {record_key: f, folder: scratch, worktree: null}
+        - {record_key: g, folder: data-engineering, worktree: data-engineering}
+        - {record_key: h, folder: null, worktree: null}
+        - {record_key: i, folder: light-labs, worktree: light-labs/.claude/worktrees/agent-1}
+
+  - name: projects_fold_worktree_folders
+    description: A folder <repo>-<topic> beside <repo> counts as <repo>; others are their own project.
+    model: stg_claude_records
+    given:
+      - input: ref('stg_claude_records__parsed')
+        rows:
+          - {record_key: a, folder: light-labs}
+          - {record_key: b, folder: light-labs-bar}
+          - {record_key: c, folder: home}
+          - {record_key: d, folder: null}
+          - {record_key: e, folder: ledger-x}
+    expect:
+      rows:
+        - {record_key: a, project: light-labs}
+        - {record_key: b, project: light-labs}
+        - {record_key: c, project: home}
+        - {record_key: d, project: null}
+        - {record_key: e, project: ledger-x}

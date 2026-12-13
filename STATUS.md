@@ -235,6 +235,17 @@ _Updated 2026-12-13._
   reason: `int_claude_tool_calls` and `mart_claude_sessions`, whose own builds parse
   every transcript and need more than the sandbox's 4 GB.
 
+- Claude transcript fields are parsed once: `stg_claude_records__parsed` is an incremental
+  table (append, by `record_key`) and `stg_claude_records` a view over it that adds
+  `project`. The seven models over it no longer parse `raw.claude_records` (429 MB of
+  JSON, 2026-12-13) on every build: on a copy of the real database the Claude models
+  build in 9 s and 2.9 GB against 22 s and 7.6 GB, 3.5 s when 3,000 records are new, with
+  every model's rows equal to the old build's. A change to a parsed field needs
+  `just analytics-refresh`; `lab claude ingest` deletes a redacted record's stored row so
+  it is parsed again. `mart_claude_sessions` breaks its ties in a fixed order.
+  Not yet checked: whether `int_claude_tool_calls` and `mart_claude_sessions` now fit
+  Guts Man's 4 GB sandbox (`lab guts-man rebuild --oracle` after one build).
+
 ## Next
 
 0. Refocus (PJ, 2026-12-06): the lab's purpose is getting local models to take work off
