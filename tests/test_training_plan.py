@@ -297,6 +297,24 @@ class CheckTest(unittest.TestCase):
         self.assertIn("outdoor hours", fails)
         self.assertIn("the table says 165", fails)
 
+    def test_a_day_is_held_to_what_pj_asked_of_it(self):
+        p = good_plan()
+        mon, tue = p["days"][0]["date"], p["days"][1]["date"]
+        prefs = {
+            mon: {"sessions": ["lift", "bike"], "indoor": True, "minutes": 60},
+            tue: {"sessions": [], "indoor": False, "minutes": 40},  # 45 min: inside the slack
+        }
+        self.assertEqual(plan.check(p, ctx(), self.table, prefs=prefs), [])
+        p["days"][0]["type"] = "lift+bike"
+        prefs[mon]["minutes"] = 30
+        prefs[tue] = {"sessions": ["bike"], "indoor": True, "minutes": 30}
+        fails = "\n".join(plan.check(p, ctx(), self.table, prefs=prefs))
+        self.assertIn('type "lift+bike"; PJ asked for one of lift, bike, not combined', fails)
+        self.assertIn("slot is 60 min; PJ asked for at most 30", fails)
+        self.assertIn('type "run"; PJ asked for one of bike', fails)
+        self.assertIn("outdoor session; PJ asked for indoors", fails)
+        self.assertIn("slot is 45 min", fails)
+
     def test_a_lift_session_larger_than_the_habit_fails(self):
         p = good_plan()
         shape = {"lifts": 2, "sets": 4, "pool": []}
