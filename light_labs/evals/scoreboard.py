@@ -36,7 +36,8 @@ QUERIES = {
         SELECT week_start, sum(call_count) AS calls,
             sum(call_count) FILTER (WHERE is_deterministic) AS deterministic_calls,
             sum(output_tokens) AS output_tokens,
-            sum(output_tokens) FILTER (WHERE is_deterministic) AS deterministic_tokens
+            sum(output_tokens) FILTER (WHERE is_deterministic) AS deterministic_tokens,
+            sum(output_tokens) FILTER (WHERE task_type = 'scripted') AS scripted_tokens
         FROM marts.mart_claude_task_weekly
         GROUP BY week_start ORDER BY week_start DESC LIMIT {WEEKS}
     """,
@@ -161,13 +162,21 @@ def markdown(rep):
         out,
         "Still going to Claude",
         rep.get("claude"),
-        ["Week of", "Tool calls", "A script could do", "Output tokens", "Of those, scriptable"],
+        [
+            "Week of",
+            "Tool calls",
+            "A script could do",
+            "Output tokens",
+            "Of those, scriptable",
+            "Already scripted",
+        ],
         lambda c: [
             f"{c['week_start']:%b} {c['week_start'].day}",
             f"{c['calls']:,}",
             _share(c["deterministic_calls"], c["calls"]),
             f"{int(c['output_tokens'] or 0):,}",
             _share(c["deterministic_tokens"], c["output_tokens"]),
+            _share(c["scripted_tokens"], c["output_tokens"]),
         ],
     )
     _table(

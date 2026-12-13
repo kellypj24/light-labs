@@ -267,13 +267,15 @@ _Updated 2026-12-13._
       `orchestration` or `agents` import a tool. `cli.py` splits by area. Last, after
       the open branches land.
    The terminal dashboard stays where it is until the scoreboard has been in use.
-   Ahead of the outbox (PJ, 2026-12-06): cut Claude's scriptable calls, 17% of its
-   output tokens since 2026-10-26 (git 50% of that, github 17%, checks 16%, services
-   9%). It was read as 24% until 2026-12-13: a command that wrote a file after a git
-   or check call counted as that call. Counted as edits, the weekly share has been
-   15-18% since 2026-11-02, with no drop yet from `lab git`. Built: `lab git start <topic>`, and `land` from the main checkout removes the
-   branch's clean worktree. Next: `lab` on the PATH and the global `ship-pr` skill
-   using `lab git ship`/`land` in every repo. The scoreboard has the weekly shares.
+   Ahead of the outbox (PJ, 2026-12-06): cut Claude's scriptable calls. The scoreboard
+   counts a `lab git`/`heavy`/`deploy`/`services` call as `scripted`, apart from what a
+   script could still take, and git that only reads as the read beside it. Week of
+   2026-12-07: 7% of output tokens still scriptable, 8% already scripted (11-14% and
+   1-2% in November). What is left, by size: CI runs and failed logs (`gh run`),
+   sleep/poll loops, local service state (launchd, Ollama, ports). Next (PJ,
+   2026-12-13), one PR each, each named in `lab-workflow` and the global `ship-pr`
+   skill: `lab git ci`, `lab heavy wait`, `lab services status [--wait <name>]`. No
+   hook redirecting raw git to `lab git`: raw use is under 1%.
 1. Roll keep-plan step 4: every `Roll/*` label shadow-labelled (200 each). Keep-vs-discard
    agreement: Social 190/200, Forums 136/200 (63 local keeps the teacher discards: group
    lists), Bulk 180/200; one lost keep (Forums). Step 4b started: `sanitize.py` (personal
