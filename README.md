@@ -215,6 +215,7 @@ reason, progress) and heat readings every 30 seconds.
 ```bash
 just watch                                      # live view; stays open and follows each next fight
 lab heavy status                                # is the machine fit for a fight?
+lab heavy wait [--minutes 30]                   # hold until the lock is free and the machine fit
 lab heavy watch                                 # live: job progress, machine, Dagster, history
 just eval dbt-model proto-coder 3               # pauses while hot (-cool-above 40 by default),
                                                 # stops if still hot after -cool-max-wait

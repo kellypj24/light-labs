@@ -474,6 +474,36 @@ def run(name, cmd, force="", wait=0, sleep=time.sleep, **job_kw):
             sleep(WAIT_EVERY)
 
 
+def blocked(read=reading, lock=None, ps=None):
+    """Why a heavy job could not start now, or "": the lock's holder, else what
+    `too_busy` and `hot` say of the machine. What `lab heavy status` ends on."""
+    held = holder(lock)
+    if held:
+        return f"{held['job']} holds the lock (pid {held['pid']})"
+    r = read()
+    return too_busy(r, busy_processes(ps)) or hot(r)
+
+
+def wait_free(timeout, read=reading, lock=None, ps=None, every=WAIT_EVERY, sleep=time.sleep,
+              out=print):  # fmt: skip
+    """Hold until a heavy job could start: lock free and machine fit on two readings
+    `every` seconds apart (a job that just ended leaves load and swap behind it). Says
+    each new reason once. "" when free, else what still blocks at `timeout` seconds.
+    Takes no lock: the job that follows still asks for it."""
+    deadline, told, clear = time.monotonic() + timeout, None, 0
+    while True:
+        why = blocked(read, lock, ps)
+        clear = 0 if why else clear + 1
+        if clear == 2:
+            return ""
+        if why and time.monotonic() >= deadline:
+            return why
+        if why and why != told:
+            told = why
+            out(f"waiting: {why}")
+        sleep(every)
+
+
 def _run_once(name, cmd, force, **job_kw):
     proc = None
 
