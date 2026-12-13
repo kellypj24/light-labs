@@ -76,7 +76,8 @@ beside a 4 GB build put the laptop under memory pressure and the guard stopped t
 run at 6 of 10 tasks.
 
 A night is 10 tasks, at most 5 of them escalated; a task that fails after the fifth is
-recorded `capped` with his attempt only. The job is a heavy job (`guts-rebuild`): it
+recorded `capped` with his attempt only, and comes back on a later night, after the
+tasks never tried, until it has climbed. The job is a heavy job (`guts-rebuild`): it
 refuses a busy machine and stops on heat or memory, and what it did not reach waits for
 the next night.
 

@@ -260,15 +260,19 @@ def done_key(r):
 
 def todo(all_tasks, done, local, limit=None, only=()):
     """The next tasks for `local`: ones with no record under the current brain, PROMPT,
-    HARNESS, task text and reference SQL, by name. `only` names tasks to run regardless."""
+    HARNESS, task text and reference SQL, by name; then the ones whose latest such record
+    is `capped` (he failed and the night's escalations were spent), so they climb the
+    ladder on a later night. `only` names tasks to run regardless."""
     if only:
         return [t for t in all_tasks if t["target"] in only]
-    seen = {done_key(r) for r in done}
-    fresh = [
-        t for t in all_tasks
-        if (local, PROMPT, HARNESS, t["target"], t["task_hash"], t["reference_hash"]) not in seen
-    ]  # fmt: skip
-    return fresh[:limit]
+    capped = {done_key(r): r.get("capped") for r in done}
+
+    def key(t):
+        return (local, PROMPT, HARNESS, t["target"], t["task_hash"], t["reference_hash"])
+
+    fresh = [t for t in all_tasks if key(t) not in capped]
+    again = [t for t in all_tasks if capped.get(key(t))]
+    return (fresh + again)[:limit]
 
 
 def clone(src, dest):
