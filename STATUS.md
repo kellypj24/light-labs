@@ -229,14 +229,14 @@ _Updated 2026-12-13._
 
   An earlier run that day (`dbt-model-20261213T172928Z`) was cancelled by the heavy guard
   at 0 of 297: a database check started beside it grew swap.
-  20 of the lab's 27 intermediate and mart models were tasks on 2026-12-13 (aggregate 6,
-  join 6, window 5, json 3), each proven by building its committed SQL twice on the real
-  database. The other 7 read `int_claude_tool_calls`, then a view that needed more than
-  the sandbox's 4 GB and numbered tied rows in no fixed order. It is now a table with a
-  full tie-break (built twice on the real database: same 11,463 rows), so the 6 models
-  downstream should become tasks after the next hourly build; not yet proven with
-  `lab guts-man rebuild --oracle`. `int_claude_tool_calls` itself stays skipped: its own
-  build needs more than 4 GB.
+  23 of the lab's 27 intermediate and mart models are tasks (aggregate 9, join 6, window
+  5, json 3; `--oracle` from the release, 2026-12-13), each proven by building its
+  committed SQL twice on the real database. Skipped each night with the reason:
+  `int_claude_tool_calls` and `mart_claude_sessions` (their own builds parse every
+  transcript, over the sandbox's 4 GB), and `int_claude_turns` with
+  `mart_claude_activity_weekly`, which reads it (`MODE` over ties picked either project).
+  `int_claude_turns` now breaks the tie by name (built twice: same 1,782 rows); the mart
+  is not yet proven, it needs the next build to replace the view.
 
 ## Next
 
