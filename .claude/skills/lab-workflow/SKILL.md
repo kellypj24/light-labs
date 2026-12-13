@@ -39,6 +39,11 @@ audience: [auto]
    merged or abandoned branches and worktrees, and detached worktrees already on `main`
    (what `land` leaves behind). `tidy --apply` deletes, so run it only
    when PJ asks; `review` rows are never deleted.
+   CI outside a PR's checks: `lab git ci`, one call, not `gh run list`/`watch`/`view
+   --log-failed`. It shows each workflow's latest run on main (`--branch`, `--pr <n>`,
+   `--workflow <name>`, or one run by id), and under a red one its failed jobs and the
+   log lines that say why. `--wait` holds until none is queued or running. Exit 1 when
+   a run shown did not pass.
 5. `lab git` works in any of PJ's repos (`lab git -C ~/<repo> ...`).
 6. Labels come from `.github/labels.toml`: `ship` labels its PR; `lab git label` backfills
    open PRs. `lab git labels --apply` (and `--prune`) changes the repo's label set, so

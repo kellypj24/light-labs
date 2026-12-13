@@ -567,6 +567,80 @@ def _worktree_of(repo, branch):
     return None
 
 
+# --- ci ---------------------------------------------------------------------------------
+RUN_FIELDS = "databaseId,workflowName,status,conclusion,headSha,headBranch,event,createdAt"
+RUNS_READ = 40  # newest runs read to find each workflow's latest
+
+
+def _age(iso, now=None):
+    then = datetime.fromisoformat(iso)
+    minutes = int(((now or datetime.now(UTC)) - then).total_seconds() // 60)
+    if minutes < 60:
+        return f"{minutes}m"
+    return f"{minutes // 60}h" if minutes < 48 * 60 else f"{minutes // 1440}d"
+
+
+def latest_runs(repo, branch, workflow=None):
+    """The newest run of each workflow on `branch`, newest first."""
+    args = ["run", "list", "--branch", branch, "--limit", str(RUNS_READ), "--json", RUN_FIELDS]
+    if workflow:
+        args += ["--workflow", workflow]
+    latest = {}
+    for run in repo.gh_json(*args):  # gh lists newest first
+        latest.setdefault(run["workflowName"], run)
+    return list(latest.values())
+
+
+def _run_verdict(run):
+    return run["conclusion"] if run["status"] == "completed" else run["status"]
+
+
+def ci(repo, run=None, pr=None, branch=None, workflow=None, wait=False, timeout=1800,
+       every=20, out=sys.stdout, sleep=time.sleep, now=None):  # fmt: skip
+    """Where CI stands, in one call: the latest run of each workflow on a branch (default
+    main; `pr` for that PR's branch), or one run by id. `wait` holds until none is queued
+    or running. A run that did not pass is followed by its failed jobs and the part of the
+    first one's log that says why. Returns True when every run shown passed."""
+    if pr:
+        branch = repo.gh_json("pr", "view", str(pr), "--json", "headRefName")["headRefName"]
+    branch = branch or repo.main_branch()
+
+    def read():
+        if run:
+            return [repo.gh_json("run", "view", str(run), "--json", RUN_FIELDS)]
+        return latest_runs(repo, branch, workflow)
+
+    deadline = time.monotonic() + timeout
+    runs = read()
+    while wait and any(r["status"] != "completed" for r in runs):
+        if time.monotonic() > deadline:
+            out.write(f"still running after {timeout // 60} min\n")
+            break
+        sleep(every)
+        runs = read()
+    if not runs:
+        out.write(f"no runs on {branch}" + (f" for {workflow}" if workflow else "") + "\n")
+        return True
+    bad = []
+    for r in runs:
+        verdict = _run_verdict(r)
+        if verdict not in ("success", "skipped"):
+            bad.append(r)
+        out.write(
+            f"{verdict:11} {r['workflowName']}  {r['headBranch']}@{r['headSha'][:7]}  "
+            f"{r['event']}  {_age(r['createdAt'], now)} ago  run {r['databaseId']}\n"
+        )
+    for r in bad:
+        if r["status"] != "completed" or r["conclusion"] not in ("failure", "timed_out"):
+            continue
+        jobs = repo.gh_json("run", "view", str(r["databaseId"]), "--json", "jobs")["jobs"]
+        failed = [j["name"] for j in jobs if j.get("conclusion") in ("failure", "timed_out")]
+        log = repo.gh("run", "view", str(r["databaseId"]), "--log-failed", check=False)
+        out.write(f"--- {r['workflowName']} (run {r['databaseId']}): {', '.join(failed)}\n")
+        out.write("\n".join(failed_lines(log)) + "\n")
+    return not bad
+
+
 # --- tidy -------------------------------------------------------------------------------
 
 
