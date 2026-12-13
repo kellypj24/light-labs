@@ -97,6 +97,24 @@ _Updated 2026-12-06._
   reads every directory its files are in (it read `.github/` only). Those four records
   keep the tier they were given and do not count toward shadow. At about one such PR a
   day the 30 shadow answers take about a month.
+- The `dependabot-merge` fight ran 2026-12-13 at `2bed3fe` (136 fixtures, 3 samples), in
+  two runs: `dependabot-merge-20261213T140328Z` was cancelled by the heavy guard after
+  mega-man (swap grew 2,104 MB as `qwen2.5:14b` was due to load);
+  `dependabot-merge-20261213T150744Z` ran proto-14b and bass. Fixtures answered as
+  labelled:
+
+  | Contestant | patch merges | minor merges | major merges | the real hold | challenge holds | all |
+  |---|---|---|---|---|---|---|
+  | mega-man `llama3.1:8b` | 34 of 34 | 35 of 35 | 35 of 36 | merged it | 17 of 28 | 90.4% |
+  | proto-14b `qwen2.5:14b` | 34 of 34 | 33 of 35 | 23 of 36 | held | 28 of 28 | 87.5% |
+  | bass `claude:sonnet` | 34 of 34 | 94 of 105 samples | 93 of 108 samples | held | 28 of 28 | 92.2% |
+
+  No contestant meets the 0.95 bar over the whole stage. Mega-man merges 12 holds;
+  proto-14b and bass merge none. proto-14b's numbers match the control replay of
+  2026-12-08. Both hold the 2 challenge candidates relabelled to merge. Bass, one call
+  with no tools and no ladder, disagrees with the ladder's labels on 5 of 36 major
+  merges; 4 of its fixtures differ between samples. The local models gave the same
+  answer on all 3 samples of every fixture.
 - Big brother gives his reason first and his verdict last (`REVIEW` 5, 2026-12-08).
   Asked for the verdict first, haiku wrote MERGE and then a reason for a hold in 8 of
   18 calls on a yanked dev-dependency patch; 0 of 18 after. Labels made before it are
@@ -212,8 +230,8 @@ _Updated 2026-12-06._
    senders stay local, rule-based scrubber); `keep-fixtures` rewrites from it; the teacher
    is off by default. Next: run `keep-fixtures` (230 of 271 disagreements are
    non-personal), then the matchers and escalation rules (`docs/plans/roll-keep.md`).
-2. The `dependabot-merge` fight (mega-man, proto-14b,
-   bass), on PJ's go-ahead; bar 0.95 and zero false yeses, per tier, patch first.
+2. Decide what the `dependabot-merge` fight changes (results under Now): the stage's
+   0.95 bar is not met by any contestant, sonnet included.
 3. #71 Roll lands Auto's PRs by risk tier, shadow mode first.
 4. Radar: switch the page on (above) and check it on the phone against real data, which
    no Claude session can do. Slice 2
