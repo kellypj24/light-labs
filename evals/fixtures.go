@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -113,6 +115,45 @@ func loadStage(dir, name string) (*Stage, error) {
 		st.memory = string(mem)
 	}
 	return &st, nil
+}
+
+// robotBrain is the model a stage's robot runs that stage on, from dln.json: the brain
+// its weapon for the stage was earned on, else the robot's model. Mega Man in a fight
+// is this model, so he differs by robot and by stage. A robot with no model yet
+// ("tbd: ...") has no Mega Man: name a challenger.
+func robotBrain(dlnPath, robot, stage string) (string, error) {
+	raw, err := os.ReadFile(dlnPath)
+	if err != nil {
+		return "", err
+	}
+	var file struct {
+		Robots []struct {
+			Name    string `json:"name"`
+			Model   string `json:"model"`
+			Weapons []struct {
+				Stage string `json:"stage"`
+				Brain string `json:"brain"`
+			} `json:"weapons"`
+		} `json:"robots"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return "", fmt.Errorf("%s: %w", dlnPath, err)
+	}
+	for _, r := range file.Robots {
+		if !strings.EqualFold(r.Name, robot) {
+			continue
+		}
+		for _, w := range r.Weapons {
+			if w.Stage == stage && w.Brain != "" {
+				return w.Brain, nil
+			}
+		}
+		if strings.HasPrefix(r.Model, "ollama:") || strings.HasPrefix(r.Model, "claude:") {
+			return r.Model, nil
+		}
+		return "", fmt.Errorf("%s has no model in dln.json (%q), so stage %s has no mega-man: name a challenger", r.Name, r.Model, stage)
+	}
+	return "", fmt.Errorf("stage %s: no robot named %q in dln.json", stage, robot)
 }
 
 func loadContestants(dir string) (map[string]Contestant, error) {

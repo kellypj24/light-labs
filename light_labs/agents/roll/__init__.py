@@ -24,8 +24,8 @@ TELEGRAM_KEYCHAIN = "light-labs-roll-telegram"
 HOME = config.VAR / "roll"
 
 # Repo chores (chores.py): the local brain whose answers are recorded while big brother
-# decides. Mega Man's brain until a dependabot-merge fight picks one.
-CHORES_BRAIN = os.environ.get("ROLL_CHORES_BRAIN", "ollama:llama3.1:8b")
+# decides. Roll's model in dln.json unless the env names another (`lab roster` says so).
+CHORES_BRAIN = os.environ.get("ROLL_CHORES_BRAIN", ENTRY["model"])
 # The checkouts `/chores` and `lab roll chores --all` cover: comma-separated, `:admin` on a
 # repo whose merges go past a required review. Empty: chores run only with -C.
 CHORES_REPOS = os.environ.get("ROLL_CHORES_REPOS", "")

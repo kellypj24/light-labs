@@ -13,7 +13,7 @@ local model passes its stage. Dr. Wily is the cloud bill.
 As of 2026-10-12, on a 16 GB M1 Pro. `just runs` and `marts.mart_weapon_status` have the
 live numbers.
 
-| Stage | Robot | Fixtures | Mega Man (llama3.1:8b) | Proto Man | Bass (Claude Sonnet) | Weapon |
+| Stage | Robot | Fixtures | Mega Man (the robot's model then: llama3.1:8b) | Proto Man | Bass (Claude Sonnet) | Weapon |
 |---|---|---|---|---|---|---|
 | `reply-draft` | Rush | 41 | 0.951 | 0.512 (gemma3:4b) | 0.976 | **earned** 2026-10-12: Rush runs locally |
 | `dbt-model` | Guts Man | 33 | 0.182 | 0.485 (qwen2.5-coder:7b) | 0.970 | not earned |
@@ -32,7 +32,7 @@ local models, 1 for Bass). The bar for every stage is 0.90 and within 0.05 of Ba
 
    | Slot | Lore | Lab role |
    |---|---|---|
-   | **Mega Man (Rock)** | The generalist who copies the weapon of every boss he beats | The best local model. |
+   | **Mega Man (Rock)** | The generalist who copies the weapon of every boss he beats | The model the stage's robot runs that stage on (`dln.json`): its weapon's brain, else its `model`. There is no lab-wide local model. |
    | **Proto Man (Blues)** | Light's first prototype; lone wolf | A challenger local model. Beat Mega Man on a stage and he takes it. |
    | **Bass** | Built by Wily as Mega Man's rival | The cloud baseline, the ceiling in every fight. ("Base" in older notes is the same.) |
 
@@ -185,7 +185,7 @@ Boss fights and results:
 
 ```bash
 just eval reply-draft mega-man,bass 3          # fight; results to var/evals, then var/lab.duckdb
-just eval dbt-model mega-man,proto-coder 3
+just eval dbt-model proto-8b,proto-coder 3     # Guts Man has no model yet, so no mega-man
 just analytics                                 # re-ingest var/evals and dbt build the marts
 just runs                                      # recent runs from marts.fct_eval_runs
 uv run lab evals scoreboard                    # weapons, autonomy, calibration, Claude's share (Markdown)
@@ -216,7 +216,7 @@ reason, progress) and heat readings every 30 seconds.
 just watch                                      # live view; stays open and follows each next fight
 lab heavy status                                # is the machine fit for a fight?
 lab heavy watch                                 # live: job progress, machine, Dagster, history
-just eval dbt-model mega-man 3                  # pauses while hot (-cool-above 40 by default),
+just eval dbt-model proto-coder 3               # pauses while hot (-cool-above 40 by default),
                                                 # stops if still hot after -cool-max-wait
 uv run lab evals cancel <run_id> --reason "machine hot"   # after Ctrl-C: say why
 ```

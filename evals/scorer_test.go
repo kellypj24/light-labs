@@ -194,9 +194,44 @@ func TestCommittedStages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"mega-man", "proto", "proto-coder", "bass", "mock"} {
+	for _, name := range []string{"mega-man", "proto", "proto-8b", "proto-coder", "bass", "mock"} {
 		if _, ok := cs[name]; !ok {
 			t.Errorf("contestants.yaml is missing %s", name)
+		}
+	}
+	if cs["mega-man"].Brain != "" {
+		t.Error("mega-man has a fixed brain; his model is the stage's robot's (robotBrain)")
+	}
+}
+
+func TestMegaManIsTheStagesRobotsModel(t *testing.T) {
+	dln := filepath.Join(t.TempDir(), "dln.json")
+	os.WriteFile(dln, []byte(`{"robots": [
+		{"name": "Rush", "model": "ollama:a", "weapons": [{"stage": "reply-draft", "brain": "ollama:b"}]},
+		{"name": "Guts Man", "model": "tbd: dbt-model fight", "weapons": []}]}`), 0o644)
+	for _, c := range []struct{ robot, stage, want string }{
+		{"Rush", "reply-draft", "ollama:b"}, // the brain the weapon was earned on
+		{"rush", "mail-triage", "ollama:a"}, // no weapon for the stage: the robot's model
+	} {
+		if got, err := robotBrain(dln, c.robot, c.stage); err != nil || got != c.want {
+			t.Errorf("%s on %s: got %q, %v; want %q", c.robot, c.stage, got, err, c.want)
+		}
+	}
+	// A robot with no model has no Mega Man, and neither does a robot dln.json lacks.
+	for _, robot := range []string{"Guts Man", "Nobody"} {
+		if got, err := robotBrain(dln, robot, "dbt-model"); err == nil {
+			t.Errorf("%s: got %q, want an error", robot, got)
+		}
+	}
+	// Every committed stage's robot is in the lab's dln.json.
+	stages, _ := filepath.Glob("stages/*.yaml")
+	for _, path := range stages {
+		st, err := loadStage(".", strings.TrimSuffix(filepath.Base(path), ".yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := robotBrain("../dln.json", st.Robot, st.Stage); err != nil && !strings.Contains(err.Error(), "has no model") {
+			t.Errorf("%s: %v", st.Stage, err)
 		}
 	}
 }
