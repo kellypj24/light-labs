@@ -108,6 +108,13 @@ class PureTest(unittest.TestCase):
         )
         self.assertEqual(rebuild.todo([TASK], [rec], "ollama:a", only=[TASK["target"]]), [TASK])
 
+    def test_a_capped_task_comes_back_after_the_fresh_ones_until_it_has_climbed(self):
+        rec = {"local": "ollama:a", "prompt": rebuild.PROMPT, "harness": rebuild.HARNESS,
+               "target": "b", "task_hash": "t1", "reference_hash": "r1", "capped": True}  # fmt: skip
+        b, c = ({"target": t, "task_hash": "t1", "reference_hash": "r1"} for t in "bc")
+        self.assertEqual(rebuild.todo([b, c], [rec], "ollama:a"), [c, b])
+        self.assertEqual(rebuild.todo([b, c], [rec, rec | {"capped": False}], "ollama:a"), [c])
+
     def test_an_error_goes_up_without_quoted_values(self):
         note = 'Conversion Error: Could not convert string \'pj kelly\' to INT32 in "marts"."x"'
         self.assertEqual(
@@ -251,6 +258,13 @@ class RebuildTest(unittest.TestCase):
                               record=record, project=project)  # fmt: skip
         self.assertEqual([(r["capped"], len(r["rungs"])) for r in recs], [(False, 4), (True, 1)])
         self.assertEqual(len([json.loads(x) for x in record.read_text().splitlines()]), 2)
+        # The capped one comes back and climbs; the unsolved one is done.
+        recs, _ = rebuild.run(Fake(WRONG), "ollama:a", lambda m: Fake(every[1]["reference"]),
+                              self.db, record=record, project=project)  # fmt: skip
+        self.assertEqual(
+            [(r["target"], r["capped"], r["settled"]) for r in recs],
+            [("int_eval_fixtures_scored", False, "claude:haiku")],
+        )
         # Both are on record under this brain and PROMPT: nothing left to do.
         self.assertEqual(
             rebuild.run(Fake(), "ollama:a", None, self.db, record=record, project=project)[0], []

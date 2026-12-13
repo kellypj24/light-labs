@@ -242,7 +242,7 @@ Credentials pasted into a session (keychain `-w` values, bot tokens, API keys) a
 | Mart | One row per | Answers |
 |---|---|---|
 | `mart_claude_sessions` | session | project, prompts, API calls, tokens, tool errors, cache hit rate |
-| `mart_claude_task_weekly` | week, project, task | what the tool calls did (git, github, checks, wait, network, edit, read, ...), their time and the tokens Claude spent deciding on them; `is_deterministic` marks work a script or harness could take over |
+| `mart_claude_task_weekly` | week, project, task | what the tool calls did (git, github, checks, wait, network, edit, read, ...), their time and the tokens Claude spent deciding on them; `is_deterministic` marks work a script or harness could take over; task `scripted` is what a `lab` command already has |
 | `mart_claude_tool_weekly` | week, project, tool | calls, errors, time per call |
 | `mart_claude_repeated_work` | shell command pattern, skill or subagent type | how often, across how many sessions, projects and weeks, and its tokens: candidates for a script, skill or robot |
 | `mart_claude_activity_weekly` | week, project | finished turns and working time by activity (thinking, reading, editing, shell, ...): tool time is call to result, thinking is the rest |
