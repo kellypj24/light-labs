@@ -65,6 +65,23 @@ class CleanTest(unittest.TestCase):
         self.assertIsNone(row(start="17:00", end="15:00")["start"])
         self.assertIsNone(notes.clean("not an object", SAT))
 
+    def test_a_preference_keeps_only_known_sessions_and_takes_no_time(self):
+        r = row(kind="prefer", sessions=["bike", "yoga", "lift"], indoor=True, minutes=30,
+                start="13:00", what="during the game")  # fmt: skip
+        self.assertEqual(
+            (r["kind"], r["sessions"], r["indoor"], r["minutes"], r["start"]),
+            ("prefer", ["lift", "bike"], True, 30, None),
+        )
+        # the model files a wish under event; with a time it stays an appointment
+        self.assertEqual(row(sessions=["lift"])["kind"], "prefer")
+        timed = row(start="13:00", indoor=True)
+        self.assertEqual((timed["kind"], timed["indoor"]), ("event", False))
+        self.assertEqual(row(kind="prefer", sessions="lift")["kind"], "other")  # names nothing
+        did = row(kind="prefer", sessions=["lift"], minutes=45, done=True)  # "lifted 45 min"
+        self.assertEqual((did["kind"], did["sessions"]), ("other", []))
+        self.assertEqual(row(kind="prefer", day="yesterday", indoor=True)["kind"], "other")
+        self.assertEqual(row(kind="chore", sessions=["lift"], indoor=True)["sessions"], [])
+
     def test_a_past_day_is_done_whatever_the_model_said(self):
         self.assertTrue(row(day="yesterday", done=False)["done"])
 
@@ -196,6 +213,21 @@ class ApplyTest(unittest.TestCase):
         _, _, lines = self.apply(rows)
         self.assertEqual(lines, ["2026-11-13 chore 120 min hard done", "2026-11-14 ache upcoming"])
         self.assertNotIn("firewood", " ".join(lines))
+
+    def test_a_preference_reaches_the_planner_as_fields_for_its_days_only(self):
+        rows = [
+            row(kind="prefer", sessions=["lift", "bike"], indoor=True, what="watching the game"),
+            row(kind="prefer", minutes=30, what="keep it short"),
+            row(kind="prefer", day="2026-11-20", sessions=["bag"], what="next week"),
+        ]
+        want = {"sessions": ["lift", "bike"], "indoor": True, "minutes": 30}
+        self.assertEqual(notes.prefs(rows)["2026-11-14"], want)
+        ctx, owed, lines = self.apply(rows)
+        wish = "one of lift, bike (not combined), indoors, at most 30 min"
+        self.assertEqual(lines, [f"2026-11-14 PJ wants to train, session: {wish}"])
+        self.assertEqual((owed, len(ctx["days"][0]["free"])), (3, 1))  # nothing left the day
+        self.assertIn("Sat Nov 14: session bag only; the plan keeps to it",
+                      notes.echo([row(kind="prefer", sessions=["bag"])]))  # fmt: skip
 
     def test_echo_says_what_each_row_does(self):
         text = notes.echo([

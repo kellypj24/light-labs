@@ -138,6 +138,7 @@ PJ logs a lift day from its Strong template, so the plan may not ask him to edit
 |---|---|
 | Each lift has the sets its template last logged, and its reps when the lift is not in the progression table. On a lift+bag or lift+bike day and in a deload too: the bag or bike part is trimmed, never the lifts | `plan.check` |
 | Only an open injury note may take sets off a lift, with the reason in the item's `changed` | `plan.check` |
+| A day with a `prefer` note: its type is one of the kinds named, alone (`lift+bike` fails "lift or bike"); not outdoor when he asked for indoors; its slot at most the minutes named plus 5, bike warm-up included. Lifts keep their template's sets, so a lift day that cannot fit is written with the failure listed | `plan.check` |
 | A deload lowers loads to 90%; sets and reps stay | `plan.progression` |
 | Every lift carries what Strong has (`strong`); a difference is shown beside it with its reason ("Strong has 4 × 4 (progression)" when a bodyweight lift adds a rep) | `plan.finish`, the app |
 
@@ -179,12 +180,15 @@ Rush's hourly tick runs `lab training tick`'s logic:
 
 `/note <text>` in Rush's chat (or `lab training note <text>`) logs something the plan
 should know and no calendar shows: an appointment, a chore done or coming, being sick or
-sore, travel. `/replan <text>` logs it and replans. `/note undo` drops the newest.
+sore, travel, or what he wants from a day's session. `/replan <text>` logs it and replans. `/note undo` drops the newest.
 
 A local model (`TRAINING_NOTES_MODEL`, default `llama3.1:8b`) turns the text into rows;
 code resolves day words to dates and checks every field. Rush texts back what it
 understood before any plan. On 30 sample notes the model read 27 right; the usual miss is
-a past weekday read as upcoming, which the reply shows.
+a past weekday read as upcoming, which the reply shows. With `prefer` added, 26 of 27
+live cases (12 preferences, 15 of the other kinds, three samples each) read right; the
+miss was a note that reported a bike warm-up and asked for 30 min sessions, read as bike
+only.
 
 | Row | What it does to the plan |
 |---|---|
@@ -194,13 +198,15 @@ a past weekday read as upcoming, which the reply shows.
 | `chore`, `ache` | Context for the planner: kind, date, minutes, effort. A chore's minutes count in the weekly load (and so in the acute:chronic deload trigger) once its day has come |
 | `injury` (one body part) | From its date until a `recovered` note for that region (`/note shoulder is fine`): every load repeats last time's and the planner is told the region, to ease back into what loads it. Nothing is ruled out. On a replan it is the reason beside the days that had no session, including days earlier that week |
 | `recovered` | Ends that region's injury |
+| `prefer` | What he wants from a session on the days it names (today when none): which kinds (lift, bike, run, bag), indoors, how long at most. The planner is told to train that day and `plan.check` holds the day to it. Other days are untouched; a standing preference goes in goals.md. A workout he reports ("lifted 45 min") is not one |
 
 An injury names one region of `notes.REGIONS` (shoulder, elbow, wrist, neck, back, hip,
 knee, ankle, foot). The local model files "sore shoulder" under `ache`; code makes any
 ache that names a region an injury.
 
 The note's text and what each row was stay on this machine: the planner's Claude call
-gets kind, date and duration, and an injury's region from that list, only. In work hours no local model runs, so a note is saved
+gets kind, date and duration, an injury's region from that list, and a preference's
+session kinds (`notes.SESSIONS`), indoors flag and minutes, only. In work hours no local model runs, so a note is saved
 unread and the first tick after them reads it (and replans, for `/replan <text>`). A note
 sent while Ollama is down is saved unread too and read by the first tick that reaches it.
 Notes are append-only in `var/training/notes/notes.jsonl`.

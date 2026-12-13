@@ -20,7 +20,9 @@ PJ's notes (`training.notes`) come in before the model is asked: a noted event's
 a sick or travel day leave the free windows, a sick day lowers the sessions owed and
 holds every load at last time's (this week and the next), and chores and aches reach the
 model as kind, date and duration. An injury (until a note says it has recovered) holds
-every load too and reaches the model as its region; nothing is ruled out.
+every load too and reaches the model as its region; nothing is ruled out. A preference
+for a day (which kinds of session, indoors, how long at most) reaches the model as those
+fields and `check` holds that day to them.
 
 A midweek replan (`from_date`) plans only the days from that date. It owes what the week
 still lacks after what Strong and Health logged before it, capped so the days left keep
@@ -73,6 +75,7 @@ _WEEK1 = re.compile(r"Week 1 starts \w+ (\d{4}-\d{2}-\d{2})")
 # goals.md: "- Bike warm-up before lifting: 11-01 to 03-31". No line, no warm-up.
 _WARMUP_SEASON = re.compile(r"Bike warm-up before lifting: (\d\d)-(\d\d) to (\d\d)-(\d\d)")
 WARMUP_MIN = 8
+PREFER_SLACK_MIN = 5  # "around 30" may run to 35
 WARMUP = {
     "text": f"Bike warm-up {WARMUP_MIN} min, RPE 2–3, 80–90 rpm: "
     "3 min level 3, 3 min level 5, 2 min level 7",
@@ -428,6 +431,12 @@ Rules:
   from it). An injury not recovered from: PJ can train, loads are already held; ease
   back into what loads that region (those lifts later in the week, reps in reserve,
   the easier option when two fit) and say so in "why".
+- A note that PJ wants to train a day, with what the session should be: make that day a
+  training day when the count allows. Its "type" is one of the kinds listed, alone: no
+  "lift+bike" or "lift+bag" unless one kind is all he listed. "indoors": "outdoor" false,
+  so no run outside. "at most N min": the whole slot, the code's bike warm-up included.
+  A lift day still has its template's sets: choose the template that fits and leave the
+  bag or bike part off before anything else.
 - A replan does not make up sessions missed earlier in the week: no doubled sessions,
   no added volume.
 - No safety disclaimer; the page adds its own.
@@ -549,7 +558,27 @@ def _guide_fails(d):
     return fails
 
 
-def check(plan, ctx, table, train=TRAINING_DAYS, shape=None, injured=False):
+def _prefer_fails(d, pref):
+    """What a training day does against PJ's preference for it (`notes.prefs`)."""
+    fails, kind, slot = [], d.get("type") or "", d.get("slot") or []
+    if pref["sessions"] and kind not in pref["sessions"]:
+        fails.append(
+            f'{d["date"]}: type "{kind}"; PJ asked for one of '
+            f"{', '.join(pref['sessions'])}, not combined"
+        )
+    if pref["indoor"] and d.get("outdoor"):
+        fails.append(f"{d['date']}: outdoor session; PJ asked for indoors")
+    if pref["minutes"] and len(slot) == 2:
+        long = _minutes(slot[1]) - _minutes(slot[0])
+        if long > pref["minutes"] + PREFER_SLACK_MIN:
+            fails.append(
+                f"{d['date']}: slot is {long} min; PJ asked for at most {pref['minutes']} "
+                "(the bike warm-up counts)"
+            )
+    return fails
+
+
+def check(plan, ctx, table, train=TRAINING_DAYS, shape=None, injured=False, prefs=None):
     """Failures, as sentences the model can act on. Empty means the plan passes."""
     fails = []
     days = {d["date"]: d for d in ctx["days"]}
@@ -581,6 +610,8 @@ def check(plan, ctx, table, train=TRAINING_DAYS, shape=None, injured=False):
                 f"{d['date']}: {len(lifts)} lifts; PJ's sessions have {shape['lifts']} at most"
             )
         fails += _guide_fails(d)
+        if d["date"] in (prefs or {}):
+            fails += _prefer_fails(d, prefs[d["date"]])
         scheme = (_template(lifts, shape) or {}).get("scheme", {})
         for item in lifts:
             want = scheme.get(item["exercise"])
@@ -743,6 +774,7 @@ def run(week=None, brain=None, var=None, db=None, ctx=None, from_date=None, now=
     table = progression(lifts, start, is_deload, hold=week_notes.held(noted_rows))
     shape = habit(read_sessions(db))
     injured = bool(week_notes.injuries(noted_rows))
+    prefs = week_notes.prefs(noted_rows)
     warmup = any(warmup_season(start + timedelta(days=i), goals) for i in range(7))
     if ctx is None:
         _, ctx = week_context.run(week)
@@ -789,7 +821,7 @@ def run(week=None, brain=None, var=None, db=None, ctx=None, from_date=None, now=
         except (ValueError, json.JSONDecodeError) as e:
             fails = [f"reply was not the JSON asked for: {e}"]
             continue
-        fails = check(plan, ctx, table, train, shape, injured)
+        fails = check(plan, ctx, table, train, shape, injured, prefs)
         if not fails:
             break
     if plan is None:

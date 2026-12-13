@@ -17,9 +17,13 @@ What a row does to the plan (`apply`), all of it in code:
   load repeats last time's and the planner is told the region, to ease back into what
   loads it. Nothing is ruled out: PJ decides what he can lift. On a replan it is the
   reason shown beside the days that had no session (`reasons`).
+- prefer: what PJ wants from a day's session (`prefs`): which kinds of session, indoors,
+  how long at most. The planner is told and `plan.check` holds the plan to it. It covers
+  the days the row names and no others; a standing preference belongs in goals.md.
 
 The raw text and each row's `what` stay on this machine. The planner's Claude call gets
-kinds, dates, durations and an injury's region (one of `REGIONS`) only, as the
+kinds, dates, durations, an injury's region (one of `REGIONS`) and a preference's session
+kinds (from `SESSIONS`), indoors flag and minutes only, as the
 `training/plan` gate source declares. In work
 hours no local model runs, so a note is saved unread and Rush's first tick after them
 reads it. A note sent while Ollama is down is saved unread the same way.
@@ -39,7 +43,9 @@ from light_labs.core import workhours
 
 # An Ollama tag, not a brain spec: a note's text never goes to a paid model.
 MODEL = os.environ.get("TRAINING_NOTES_MODEL", "llama3.1:8b")
-KINDS = ("event", "chore", "sick", "ache", "injury", "recovered", "travel", "other")
+KINDS = ("event", "chore", "sick", "ache", "injury", "recovered", "travel", "prefer", "other")
+# The session kinds a preference may name: like REGIONS, all the planner's Claude call sees.
+SESSIONS = ("lift", "bike", "run", "bag")
 # The body parts an injury row may name. The region is all of an injury the planner's
 # Claude call sees, so it comes from this list and never from the note's words.
 REGIONS = ("shoulder", "elbow", "wrist", "neck", "back", "hip", "knee", "ankle", "foot")
@@ -54,15 +60,20 @@ _HHMM = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
 SYSTEM = """You turn PJ's note about his week into JSON for his training planner.
 Reply with a JSON array only, no prose. One object per separate thing in the note:
 
-{"kind": "event" | "chore" | "sick" | "ache" | "injury" | "recovered" | "travel" | "other",
+{"kind": "event" | "chore" | "sick" | "ache" | "injury" | "recovered" | "travel" | "prefer" | "other",
  "day": "...", "end_day": null, "start": null, "end": null,
- "minutes": null, "effort": null, "done": false, "region": null, "what": "..."}
+ "minutes": null, "effort": null, "done": false, "region": null, "what": "...",
+ "sessions": null, "indoor": false}
 
 kind: event = an appointment or commitment at a time. chore = physical work (yardwork,
 moving, cleaning, repairs). sick = ill: a cold, flu, fever, stomach bug, "sick".
 ache = tired, slept badly, a headache, sore all over: no one body part.
 injury = one body part hurt, sore, strained, tweaked or recovering (sore shoulder, bad
 knee). recovered = that body part is fine again. travel = away from home.
+prefer = what he wants his workout to be: which kind, indoors, how long.
+sessions: for prefer, the workouts he would accept, from: lift, bike, run, bag (weights =
+lift; a ride or spin = bike). "lift or bike" is ["lift","bike"]. Else null.
+indoor: for prefer, true when he wants it indoors or inside. Else false.
 region: for injury and recovered, the body part, one of: shoulder, elbow, wrist, neck,
 back, hip, knee, ankle, foot. Else null.
 day: the day exactly as he said it, lowercase: today, yesterday, tomorrow, a weekday
@@ -70,7 +81,8 @@ day: the day exactly as he said it, lowercase: today, yesterday, tomorrow, a wee
 end_day: the last day when it spans several days, else null.
 start, end: 24-hour "HH:MM" when he gives a time, else null. Hours 1 to 7 with no am/pm
 are afternoon (3 = 15:00).
-minutes: the duration in minutes when he gives one, else null.
+minutes: the duration in minutes when he gives one, else null. For prefer, the longest
+the workout should be.
 effort: "light", "moderate" or "hard" for a chore, else null.
 done: true when it already happened, false when it is coming up or ongoing.
 what: 2 to 6 words.
@@ -79,20 +91,24 @@ and end_day. The same event on two days is two objects.
 
 Examples (today is Wednesday):
 Note: vet appointment Fri 4-5, and I power-washed the deck for 90 minutes on Monday
-[{"kind":"event","day":"fri","end_day":null,"start":"16:00","end":"17:00","minutes":60,"effort":null,"done":false,"region":null,"what":"vet appointment"},
- {"kind":"chore","day":"mon","end_day":null,"start":null,"end":null,"minutes":90,"effort":"moderate","done":true,"region":null,"what":"power-washed the deck"}]
+[{"kind":"event","day":"fri","end_day":null,"start":"16:00","end":"17:00","minutes":60,"effort":null,"done":false,"region":null,"what":"vet appointment","sessions":null,"indoor":false},
+ {"kind":"chore","day":"mon","end_day":null,"start":null,"end":null,"minutes":90,"effort":"moderate","done":true,"region":null,"what":"power-washed the deck","sessions":null,"indoor":false}]
 Note: at a conference Mon to Wed next week
-[{"kind":"travel","day":"mon","end_day":"wed","start":null,"end":null,"minutes":null,"effort":null,"done":false,"region":null,"what":"conference"}]
+[{"kind":"travel","day":"mon","end_day":"wed","start":null,"end":null,"minutes":null,"effort":null,"done":false,"region":null,"what":"conference","sessions":null,"indoor":false}]
 Note: headache, skipped lunch
-[{"kind":"ache","day":"today","end_day":null,"start":null,"end":null,"minutes":null,"effort":null,"done":false,"region":null,"what":"headache"}]
+[{"kind":"ache","day":"today","end_day":null,"start":null,"end":null,"minutes":null,"effort":null,"done":false,"region":null,"what":"headache","sessions":null,"indoor":false}]
 Note: came down with the flu yesterday
-[{"kind":"sick","day":"yesterday","end_day":null,"start":null,"end":null,"minutes":null,"effort":null,"done":false,"region":null,"what":"flu"}]
+[{"kind":"sick","day":"yesterday","end_day":null,"start":null,"end":null,"minutes":null,"effort":null,"done":false,"region":null,"what":"flu","sessions":null,"indoor":false}]
 Note: tweaked my knee on a run yesterday, taking it easy
-[{"kind":"injury","day":"yesterday","end_day":null,"start":null,"end":null,"minutes":null,"effort":null,"done":false,"region":"knee","what":"tweaked knee"}]
+[{"kind":"injury","day":"yesterday","end_day":null,"start":null,"end":null,"minutes":null,"effort":null,"done":false,"region":"knee","what":"tweaked knee","sessions":null,"indoor":false}]
 Note: elbow feels fine again
-[{"kind":"recovered","day":"today","end_day":null,"start":null,"end":null,"minutes":null,"effort":null,"done":false,"region":"elbow","what":"elbow is fine"}]
+[{"kind":"recovered","day":"today","end_day":null,"start":null,"end":null,"minutes":null,"effort":null,"done":false,"region":"elbow","what":"elbow is fine","sessions":null,"indoor":false}]
 Note: school play 2026-12-03 at 6pm
-[{"kind":"event","day":"2026-12-03","end_day":null,"start":"18:00","end":null,"minutes":null,"effort":null,"done":false,"region":null,"what":"school play"}]"""
+[{"kind":"event","day":"2026-12-03","end_day":null,"start":"18:00","end":null,"minutes":null,"effort":null,"done":false,"region":null,"what":"school play","sessions":null,"indoor":false}]
+Note: want a short workout inside today, 30 min tops, weights or an easy spin
+[{"kind":"prefer","day":"today","end_day":null,"start":null,"end":null,"minutes":30,"effort":null,"done":false,"region":null,"what":"short indoor workout","sessions":["lift","bike"],"indoor":true}]
+Note: watching the game at 1 tomorrow, just the heavy bag that day
+[{"kind":"prefer","day":"tomorrow","end_day":null,"start":null,"end":null,"minutes":null,"effort":null,"done":false,"region":null,"what":"bag only","sessions":["bag"],"indoor":false}]"""
 
 
 def path(var=None):
@@ -163,6 +179,17 @@ def clean(raw, today):
     if kind == "recovered" and not region:
         kind = "other"
     region = region if kind in ("injury", "recovered") else None
+    named = raw.get("sessions") if isinstance(raw.get("sessions"), list) else []
+    sessions = [k for k in SESSIONS if k in named]
+    indoor = raw.get("indoor") is True
+    if kind in ("event", "other") and not start and (sessions or indoor):
+        kind = "prefer"  # the model files "want to lift indoors" under event
+    if kind == "prefer":
+        start = end = None  # a wish, not an appointment: it takes no time out of the day
+        if done or day < today or not (sessions or indoor or minutes):
+            kind = "other"  # a workout he reports ("lifted 45 min") is not a wish
+    if kind != "prefer":
+        sessions, indoor = [], False
     return {
         "kind": kind,
         "date": day.isoformat(),
@@ -174,6 +201,8 @@ def clean(raw, today):
         "done": done or day < today,
         "region": region,
         "what": what,
+        "sessions": sessions,
+        "indoor": indoor,
     }
 
 
@@ -313,6 +342,35 @@ def reasons(rows, day, week_start):
     return out
 
 
+def prefs(rows):
+    """{date: {"sessions", "indoor", "minutes"}} from the prefer rows, one entry per day
+    a row covers; a later row for the same day replaces what it names."""
+    out = {}
+    for r in rows:
+        if r["kind"] != "prefer":
+            continue
+        for day in _span(r):
+            got = out.setdefault(day, {"sessions": [], "indoor": False, "minutes": None})
+            got["sessions"] = r.get("sessions") or got["sessions"]
+            got["indoor"] = r.get("indoor") or got["indoor"]
+            got["minutes"] = r["minutes"] or got["minutes"]
+    return out
+
+
+def wish(pref):
+    """One day's preference in words, for the planner's prompt and the echo."""
+    parts = []
+    if len(pref["sessions"]) == 1:
+        parts.append(f"{pref['sessions'][0]} only")
+    elif pref["sessions"]:
+        parts.append("one of " + ", ".join(pref["sessions"]) + " (not combined)")
+    if pref["indoor"]:
+        parts.append("indoors")
+    if pref["minutes"]:
+        parts.append(f"at most {pref['minutes']} min")
+    return ", ".join(parts)
+
+
 # --- what a row does -------------------------------------------------------------------
 
 
@@ -342,7 +400,11 @@ def apply(ctx, rows, train, subtract):
     dates = {d["date"] for d in days}
     owed = max(0, train - len(sick & dates))
     owed = min(owed, sum(1 for d in days if d["free"]))
-    lines = [line(r) for r in rows if r["kind"] not in ("event", "injury", "recovered")]
+    quiet = ("event", "injury", "recovered", "prefer")
+    lines = [line(r) for r in rows if r["kind"] not in quiet]
+    for day, pref in sorted(prefs(rows).items()):
+        if day in dates:
+            lines.append(f"{day} PJ wants to train, session: {wish(pref)}")
     for region, since in injuries(rows).items():
         lines.append(f"{region} injury since {since}, not recovered")
     if held(rows):
@@ -396,6 +458,9 @@ def echo(rows):
             )
         elif r["kind"] == "recovered":
             out.append(f"{when}: {r['region']} recovered; loads progress again.")
+        elif r["kind"] == "prefer":
+            state = "noted" if r["done"] else "the plan keeps to it"
+            out.append(f"{when}: session {wish(r)}; {state}")
         elif r["start"] and not r["done"]:
             out.append(f"{when} {r['start']}–{r['end']} busy ({r['what']})")
         else:
