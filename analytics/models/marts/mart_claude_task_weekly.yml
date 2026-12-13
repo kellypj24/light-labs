@@ -14,7 +14,7 @@ models:
       - name: task_type
         description: As in int_claude_tool_calls
       - name: is_deterministic
-        description: git, github, checks, wait, network, files or services; a script or harness could do it
+        description: git, github, checks, wait, network, files or services; a script or harness could do it. Not `scripted`, which one already does
       - name: total_seconds
         description: Summed call-to-result time; calls without a result add nothing
       - name: output_tokens

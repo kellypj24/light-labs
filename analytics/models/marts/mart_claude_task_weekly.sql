@@ -2,7 +2,8 @@
     One row per week, project and task: what Claude Code's tool calls did, how long
     they ran and what Claude spent deciding on them. Deterministic tasks (git, github,
     checks, wait, network, files, services) are work a script or harness could take over; the
-    rest needs a model, local or not.
+    rest needs a model, local or not. `scripted` is the work a `lab` command has taken
+    over: not deterministic here, since nothing is left to script.
 #}
 
 SELECT
