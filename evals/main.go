@@ -75,6 +75,10 @@ func main() {
 		if !ok {
 			exitOn(fmt.Errorf("unknown contestant %q (see contestants.yaml)", n))
 		}
+		if c.Brain == "" { // Mega Man: the model this stage's robot runs it on
+			c.Brain, err = robotBrain(filepath.Join(root, "dln.json"), st.Robot, st.Stage)
+			exitOn(err)
+		}
 		contestants = append(contestants, c)
 	}
 	var fixtures []Fixture
