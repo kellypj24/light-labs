@@ -10,8 +10,11 @@ HERE = Path(__file__).resolve().parent
 ENTRY = config.robot("Guts Man")
 
 NAME = ENTRY["name"]
-# No model until the dbt-model fight picks one; set GUTS_MAN_MODEL to try one by hand.
-MODEL = os.environ.get("GUTS_MAN_MODEL", "")
+# His model in dln.json once a dbt-model fight has picked one ("tbd: ..." until then);
+# GUTS_MAN_MODEL tries another by hand. Empty: he has none and writes nothing.
+MODEL = os.environ.get("GUTS_MAN_MODEL") or (
+    ENTRY["model"].removeprefix("ollama:") if ENTRY["model"].startswith("ollama:") else ""
+)
 
 
 def system_prompt(text=""):

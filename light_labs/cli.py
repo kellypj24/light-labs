@@ -1165,6 +1165,65 @@ def roll_chores(args):
         print("Roll sat this one out (a fight is running, work hours, or no brain set)")
 
 
+def cmd_guts_man(args):
+    """DLN-101 Guts Man: rebuild the lab's own dbt models and record how far each goes."""
+    from light_labs.agents import guts_man
+    from light_labs.agents.guts_man import rebuild
+    from light_labs.core import heavy
+    from light_labs.core.brain import ClaudeCLI, brain_for
+
+    if args.cmd == "scorecard":
+        card = rebuild.scorecard(rebuild.records())
+        for (local, prompt), rows in card.items():
+            print(f"{local} #{prompt}")
+            print(f"  {'category':10} {'n':>3} {'alone':>6}  then")
+            for cat, r in sorted(rows.items()):
+                then = [f"{m.removeprefix('claude:')} {n}" for m, n in sorted(r["settled"].items())]
+                then += [f"{k} {r[k]}" for k in ("unsolved", "capped") if r[k]]
+                print(f"  {cat:10} {r['n']:>3} {r['alone']:>6}  {', '.join(then) or '-'}")
+        if not card:
+            print("no rebuilds recorded yet (lab guts-man rebuild)")
+        return
+    spec = f"ollama:{guts_man.MODEL}" if guts_man.MODEL else ""
+    if args.oracle:
+        local, spec = rebuild.Oracle(), "oracle"
+    elif not spec:
+        sys.exit("lab guts-man rebuild: Guts Man has no model (dln.json or GUTS_MAN_MODEL)")
+    else:
+        local = brain_for(spec, source=rebuild.SOURCE)
+    try:
+        with heavy.job("guts-rebuild", force=args.force, detail={"tasks": args.tasks}) as guard:
+            db = rebuild.snapshot()
+            if args.list:
+                every, skipped = rebuild.tasks(db)
+                fresh = {t["target"] for t in rebuild.todo(every, rebuild.records(), spec)}
+                for t in every:
+                    mark = "todo" if t["target"] in fresh else "done"
+                    print(f"{mark:5} {t['category']:10} {t['target']}")
+                for name, why in sorted(skipped.items()):
+                    print(f"skip  {name}: {why}")
+                return
+            recs, skipped = rebuild.run(
+                local, spec, lambda m: ClaudeCLI(m, source=rebuild.SOURCE, timeout=600), db,
+                limit=args.tasks, escalations=args.escalations, only=args.only, check=guard.check,
+            )  # fmt: skip
+    except (heavy.Busy, heavy.Overheated) as e:
+        sys.exit(f"lab guts-man rebuild: stopped: {e}")
+    finally:
+        if not args.oracle and spec:
+            local.unload()
+    for r in recs:
+        path = ">".join(x["brain"].removeprefix("claude:") for x in r["rungs"])
+        how = "passed" if r["passed"] else ("capped" if r["capped"] else "unsolved")
+        print(
+            f"{r['target']:32} {r['category']:10} {how:9} {path}: {r['rungs'][-1].get('note', '')[:80]}"
+        )
+    for name, why in sorted(skipped.items()):
+        print(f"skipped {name}: {why}")
+    if not recs:
+        print("nothing to do: every task has a record under this model, PROMPT and HARNESS")
+
+
 def cmd_python(args):
     """Python pins for one repo (exit 1 on an error) or, with --all, every checkout in ~."""
     from light_labs import pins
@@ -1582,6 +1641,19 @@ def parser():
     labels_p.add_argument("--prune", action="store_true", help="also delete labels not in it")
     label_p = gcmd.add_parser("label", help="add type/area labels to PRs (default: all open)")
     label_p.add_argument("prs", nargs="*", type=int)
+    guts_p = sub.add_parser("guts-man", help="DLN-101 Guts Man: rebuild the lab's dbt models")
+    gmcmd = guts_p.add_subparsers(dest="cmd", required=True)
+    rb = gmcmd.add_parser("rebuild", help="write committed models again; Claude takes the fails")
+    rb.add_argument("--tasks", type=int, default=10, help="tasks this run (default 10)")
+    rb.add_argument(
+        "--escalations", type=int, default=5, help="of those, how many may go to Claude"
+    )
+    rb.add_argument("--only", nargs="*", default=(), help="these models, recorded or not")
+    rb.add_argument("--list", action="store_true", help="list the tasks and stop")
+    rb.add_argument("--oracle", action="store_true",
+                    help="answer with each committed SQL: proves the tasks; records nothing")  # fmt: skip
+    rb.add_argument("--force", default="", help="reason to start on a busy machine")
+    gmcmd.add_parser("scorecard", help="what he wrote alone and what each Claude rung settled")
     roll_p = sub.add_parser(
         "roll", help="DLN-102 Roll: inbox cleanup by approved rules; Dependabot chores"
     )
@@ -1717,6 +1789,8 @@ def main(argv=None):
 
     if args.robot == "radar":
         raise SystemExit(radar_cli.run(args))
+    if args.robot == "guts-man":
+        return cmd_guts_man(args)
     if args.robot in ("roster", "skills", "git", "google", "roll", "mcp", "deploy", "board",
                       "heavy", "python", "dependabot", "brief", "dash", "feed"):  # fmt: skip
         globals()[f"cmd_{args.robot}"](args)

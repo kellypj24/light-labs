@@ -127,6 +127,12 @@ dagster-daemon: _dagster-home
 # Install (or reinstall) Roll's daily Dependabot chores (17:30) as a launchd job
 roll-chores-install: (_reload "roll-chores")
 
+# Install (or reinstall) Guts Man's nightly rebuild tasks (02:30) as a launchd job
+guts-man-install: _guts-man-log (_reload "guts-man")
+
+_guts-man-log:
+    mkdir -p "${LAB_VAR:-var}/guts_man"
+
 # Install (or reinstall) Rush's morning brief (07:50) as a launchd job
 brief-install: (_reload "brief")
 

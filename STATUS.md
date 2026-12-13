@@ -3,7 +3,7 @@
 Current state only; history is in git and the PRs. Update this file in the same PR as the
 work it describes.
 
-_Updated 2026-12-06._
+_Updated 2026-12-13._
 
 ## Now
 
@@ -40,8 +40,8 @@ _Updated 2026-12-06._
   unreachable since 2026-12-05.
 - No lab-wide local model (PJ 2026-12-13): a fight's `mega-man` is the model the stage's
   robot runs that stage on, from `dln.json` (its weapon's brain, else its `model`). On
-  Roll's stages that is `qwen2.5:14b`; `proto-8b` is `llama3.1:8b` as a challenger. Guts
-  Man has no model, so his stage has no mega-man. `ROLL_CHORES_BRAIN` defaults to Roll's
+  Roll's stages that is `qwen2.5:14b`; `proto-8b` is `llama3.1:8b` as a challenger. On
+  Guts Man's it is `qwen2.5:14b` too. `ROLL_CHORES_BRAIN` defaults to Roll's
   `model`. `lab roster` lists env model settings that differ from `dln.json` (a fight
   reads the file, not the env).
 - Roll (DLN-102) live: Dependabot chores across PJ's repos (`lab roll chores`), mail
@@ -209,6 +209,31 @@ _Updated 2026-12-06._
 - Plans live in `docs/plans/<slug>.md`; finished ones move to
   `docs/archive/YYYY-MM-DD-<slug>.md` (claude-toolkit `plan-archive` skill).
 
+- Guts Man (DLN-101) has a rebuild loop (`lab guts-man rebuild`, docs/guts-man.md): he
+  rewrites a committed dbt model from its description and columns, code builds both on a
+  copy of the lab's database and compares rows, and a failure climbs haiku > sonnet >
+  opus, each rung given the last attempt and why it failed. Every rung is recorded in
+  `var/guts_man/rebuilds.jsonl` with `PROMPT` 1, `HARNESS` 1 and their hashes;
+  `lab guts-man scorecard` reads it by category. 10 tasks a night, at most 5 escalated.
+  Data gathering only: no independence rule. Not running yet: the 02:30 job needs
+  `just guts-man-install` after this lands. light-labs models only; data-engineering is
+  next, ledger stays out until PJ says.
+  His model is `qwen2.5:14b` (`dln.json`), from the `dbt-model` fight of 2026-12-13
+  (`dbt-model-20261213T174344Z`, 33 fixtures x 3, commit 8709805):
+
+  | Contestant | aggregate | grain | join | json | window | select | case | All |
+  |---|---|---|---|---|---|---|---|---|
+  | proto-coder `qwen2.5-coder:7b` | 17/24 | 7/18 | 0/9 | 5/9 | 6/15 | 21/21 | 3/3 | 59/99 |
+  | proto-14b `qwen2.5:14b` | 20/24 | 14/18 | 2/9 | 5/9 | 8/15 | 20/21 | 3/3 | 72/99 |
+  | bass `claude:sonnet` | 24/24 | 18/18 | 9/9 | 9/9 | 15/15 | 21/21 | 3/3 | 99/99, $0.80 |
+
+  An earlier run that day (`dbt-model-20261213T172928Z`) was cancelled by the heavy guard
+  at 0 of 297: a database check started beside it grew swap.
+  20 of the lab's 27 intermediate and mart models are tasks (aggregate 6, join 6, window
+  5, json 3), each proven by building its committed SQL twice on the real database. The
+  other 7 read `int_claude_tool_calls`, a view that needs more than the sandbox's 4 GB
+  and numbers tied rows in no fixed order; they are skipped each night with the reason.
+
 ## Next
 
 0. Refocus (PJ, 2026-12-06): the lab's purpose is getting local models to take work off
@@ -337,6 +362,10 @@ _Updated 2026-12-06._
 - Eval storage: keep results indefinitely under `var/evals/<stage>/<run_id>.*` (today
   flat, ~4 MB) and prune `var/evals/cache/` (17 MB, rebuildable) past 30 days? Proposed,
   not agreed.
+
+- Guts Man's 7 skipped models: store `int_claude_tool_calls` as a table and give its
+  `ROW_NUMBER` and `ARG_MAX` a tie-breaker, so they become tasks? Recommended; it also
+  makes the hourly build's output repeatable. Not done: it changes committed analytics.
 
 ## Blocked on
 
