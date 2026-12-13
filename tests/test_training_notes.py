@@ -208,6 +208,9 @@ class ApplyTest(unittest.TestCase):
         self.assertIn("Sat Nov 14: sick (cold). No session", text)
         self.assertIn("loads repeat", text)
         self.assertIn("/note undo", text)
+        self.assertNotIn("changes nothing", text)
+        did = notes.echo([row(kind="other", day="yesterday", what="did these lifts")])
+        self.assertIn("(other, done); changes nothing in the plan", did)
         self.assertIn("couldn't find anything", notes.echo([]))
 
 

@@ -29,6 +29,9 @@ it keep the earlier plan's entry with what was logged that day beside it (`logge
 the page shows what was logged, not what was planned, with the noted reason beside a day
 that had no session.
 
+A plan that covers today (a replan PJ asks for starts today) keeps only today's hours
+still ahead (`from_now`); once a session is logged today it starts tomorrow instead.
+
 A lift day matches Strong: each lift has the sets and reps its template last logged, on
 a lift+bag or lift+bike day and in a deload too (a deload lowers the load and trims the
 bag or bike part). Only an open injury may take sets off, with the reason on the lift.
@@ -236,6 +239,17 @@ def subtract(windows, busy):
             if e - s >= 45:
                 out.append([_hhmm(s), _hhmm(e)])
     return out
+
+
+def from_now(ctx, now):
+    """Today's free windows from `now` on, rounded up to the quarter hour: a session is
+    never placed in hours already gone."""
+    gone = ["00:00", _hhmm(-(-(now.hour * 60 + now.minute) // 15) * 15)]
+    today = now.date().isoformat()
+    days = [
+        {**d, "free": subtract(d["free"], gone)} if d["date"] == today else d for d in ctx["days"]
+    ]
+    return {**ctx, "days": days}
 
 
 def with_assumed_work(ctx, assume=ASSUME_WORK):
@@ -706,9 +720,20 @@ def render(plan, start, number, is_deload, why, fails, from_date=None):
     return "\n".join(lines) + "\n"
 
 
-def run(week=None, brain=None, var=None, db=None, ctx=None, from_date=None):
-    """Plan one week (or its days from `from_date`) and write it. Returns (path, failures)."""
+def run(week=None, brain=None, var=None, db=None, ctx=None, from_date=None, now=None):
+    """Plan one week (or its days from `from_date`) and write it. Returns (path, failures).
+
+    When today is among the days to plan: a session Strong or Health logged today stands,
+    so the plan starts tomorrow; otherwise today keeps only the hours after `now`."""
     start = week_context.week_start(week)
+    now = now or datetime.now()
+    today, end = now.date(), start + timedelta(days=6)
+    if max(start, from_date or start) <= today <= end and logged(
+        today, today + timedelta(days=1), db
+    ):
+        from_date = today + timedelta(days=1)
+        if from_date > end:
+            raise RuntimeError("today's session is logged and no day is left this week")
     goals = (home(var) / "goals.md").read_text()
     number = week_number(start, goals)
     lifts, weeks = read_marts(db)
@@ -721,7 +746,7 @@ def run(week=None, brain=None, var=None, db=None, ctx=None, from_date=None):
     warmup = any(warmup_season(start + timedelta(days=i), goals) for i in range(7))
     if ctx is None:
         _, ctx = week_context.run(week)
-    ctx = with_assumed_work(ctx, ASSUME_WORK)
+    ctx = from_now(with_assumed_work(ctx, ASSUME_WORK), now)
     year, wk, _ = start.isocalendar()
     out = home(var) / "plans" / f"{year}-W{wk:02d}.md"
     train, earlier, done = TRAINING_DAYS, [], 0

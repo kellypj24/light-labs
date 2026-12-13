@@ -2,7 +2,8 @@
 
 `/note <text>` and `/replan <text>` in Rush's chat (`lab training note`). A local model
 turns the text into rows; code resolves the day words to dates and checks every field.
-Rush texts back what it understood, so a misread shows before the plan does.
+Rush texts back what it understood, so a misread shows before the plan does; a row that
+changes nothing in the plan (`other`, an event with no time ahead) is echoed as such.
 
 What a row does to the plan (`apply`), all of it in code:
 
@@ -400,5 +401,6 @@ def echo(rows):
         else:
             effort = f", {r['effort']}" if r["effort"] else ""
             state = "done" if r["done"] else "upcoming"
-            out.append(f"{when}: {r['what']} ({r['kind']}{size}{effort}, {state})")
+            inert = "; changes nothing in the plan" if r["kind"] in ("event", "other") else ""
+            out.append(f"{when}: {r['what']} ({r['kind']}{size}{effort}, {state}){inert}")
     return "Got it:\n" + "\n".join(f"• {x}" for x in out) + "\n/note undo if I misread."

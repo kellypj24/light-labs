@@ -230,7 +230,9 @@ _Updated 2026-12-06._
    `mart_training_adherence`. A sick day holds loads, travel days are blocked, chore
    minutes count in the load. An `injury` note (a region from a fixed list) holds loads
    until a `recovered` note and rules nothing out; the region reaches the planner's
-   Claude call (decided 2026-11-17). A replan shows what was logged on the days before
+   Claude call (decided 2026-11-17). A replan PJ asks for starts today at any hour
+   (hours gone are out; a session logged today stands), and a Strong export loaded after
+   next week's plan went out refreshes it. A replan shows what was logged on the days before
    it, with the noted reason beside a day without a session, and caps the sessions on the days left (one rest
    day in three); missed sessions are not made up.
    Lift days follow Strong (`plan.habit`): each one `Mix` template from the pool (the

@@ -101,6 +101,21 @@ class DeliverTest(unittest.TestCase):
         self.assertTrue(self.phone.said("Updated plan:"))
         self.assertEqual(self.state()["requested"], {})
 
+    def test_a_strong_export_loaded_after_the_plan_refreshes_it_once(self):
+        self.fresh(SUN - timedelta(days=3))
+        old = self.var / "training/strong" / f"strong-{SUN - timedelta(days=3):%Y-%m-%d}.csv"
+        os.utime(old, (1000, 1000))
+        self.assertIn("sent 2026-W47", self.tick(SUN.replace(hour=20)))  # nothing stale, none asked
+        self.drop("strong", "strong-2026-11-15.csv", inbox=True)
+        self.assertEqual(self.tick(SUN.replace(hour=21)), [])  # not loaded yet
+        self.drop("strong", "strong-2026-11-15.csv")  # Dagster loaded it
+        os.utime(self.var / "training/strong/strong-2026-11-15.csv", (2000, 2000))
+        done = self.tick(SUN.replace(hour=22))
+        self.assertEqual(done, ["refreshed after a newer strong export"])
+        self.assertEqual(self.planner.calls[-1], ("2026-W47", None))
+        self.assertTrue(self.phone.said("Updated plan, with the new Strong export:"))
+        self.assertEqual(self.tick(SUN.replace(hour=23)), [])
+
     def test_midweek_refresh_plans_the_remaining_days(self):
         self.fresh()
         self.tick(SUN.replace(hour=19))  # W47 sent
@@ -261,6 +276,9 @@ class DeliverTest(unittest.TestCase):
         self.tick(SUN.replace(hour=19))
         deliver.replan(self.phone, now=SUN.replace(hour=22), planner=self.planner, var=self.var)
         self.assertEqual(self.planner.calls[-1], ("2026-W47", None))
+        wed = SUN + timedelta(days=3, hours=17)  # Wed Nov 18, 17:00: asked, so from today
+        deliver.replan(self.phone, now=wed, planner=self.planner, var=self.var)
+        self.assertEqual(self.planner.calls[-1], ("2026-W47", wed.date()))
         deliver.send_week("2026-W47", self.phone, var=self.var)
         self.assertTrue(self.phone.said("Plan for 2026-W47:"))
         with self.assertRaises(FileNotFoundError):

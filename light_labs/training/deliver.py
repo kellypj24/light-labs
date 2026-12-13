@@ -94,6 +94,13 @@ def latest(var=None):
     return out
 
 
+def built_on(var=None):
+    """When the newest Strong export Dagster has loaded was written (a timestamp), or
+    None: what a plan made now is built on."""
+    times = [p.stat().st_mtime for p in (home(var) / "strong").glob("*") if _STRONG.match(p.name)]
+    return max(times, default=None)
+
+
 def stale(newest, now):
     out = []
     if newest["strong"] is None or now.date() - newest["strong"] > STRONG_STALE:
@@ -192,8 +199,11 @@ def week_key(start):
     return f"{year}-W{num:02d}"
 
 
-def _plan(state, start, send, planner, lead, from_date=None, built_without=(), retry=RETRY_TICK):
+def _plan(
+    state, start, send, planner, lead, from_date=None, built_without=(), retry=RETRY_TICK, var=None
+):
     key = week_key(start)
+    strong = built_on(var)
     try:
         path, fails = planner(key, from_date=from_date)
     except Exception as e:  # noqa: BLE001 - any failure is texted, and retried next tick
@@ -209,25 +219,27 @@ def _plan(state, start, send, planner, lead, from_date=None, built_without=(), r
         "from": from_date.isoformat() if from_date else None,
         "without": list(built_without),
         "failed_checks": len(fails),
+        "strong": strong,
     }
     state.pop("error", None)
     return True
 
 
-def refresh(state, now, send, planner, retry=RETRY_TICK):
+def refresh(state, now, send, planner, retry=RETRY_TICK, asked=False, var=None):
     """Replan after a requested file: next week whole before it starts, else this week's
-    remaining days (from today before noon, else tomorrow). True when a plan was sent,
+    remaining days (from today before noon, else tomorrow; from today at any hour when
+    PJ `asked`, and the planner leaves today alone once its session is logged). True when a plan was sent,
     False when planning failed (texted, with `retry`), None when no day is left."""
     nxt = week_context.week_start(today=now.date())
     if week_key(nxt) in state["sent"]:
-        return _plan(state, nxt, send, planner, "Updated plan:", retry=retry)
+        return _plan(state, nxt, send, planner, "Updated plan:", retry=retry, var=var)
     this = nxt - timedelta(days=7)
-    start_from = now.date() if now.hour < 12 else now.date() + timedelta(days=1)
+    start_from = now.date() if asked or now.hour < 12 else now.date() + timedelta(days=1)
     if start_from > this + timedelta(days=6):
         return None
     from_date = start_from if start_from > this else None
     lead = "Updated plan for the rest of the week:"
-    return _plan(state, this, send, planner, lead, from_date, retry=retry)
+    return _plan(state, this, send, planner, lead, from_date, retry=retry, var=var)
 
 
 def note(text, send, now=None, var=None, parser=None, planner=None, then_replan=False):
@@ -269,7 +281,8 @@ def tick(send, now=None, planner=None, var=None, parser=None):
         send(None, notes.echo(record["rows"]))
         done.append("read a note")
     with _locked(var) as state:
-        if any(r["replan"] and r["rows"] for r in late) and refresh(state, now, send, planner):
+        asked_late = any(r["replan"] and r["rows"] for r in late)
+        if asked_late and refresh(state, now, send, planner, var=var):
             done.append("replanned after a note")
         newest = latest(var)
         arrived = [
@@ -279,7 +292,7 @@ def tick(send, now=None, planner=None, var=None, parser=None):
         ]
         if arrived:
             state.pop("error", None)
-            if refresh(state, now, send, planner):
+            if refresh(state, now, send, planner, var=var):
                 done.append(f"refreshed after {', '.join(arrived)}")
             if "error" not in state:  # a failed refresh keeps the request, so the next tick retries
                 for kind in arrived:
@@ -287,6 +300,13 @@ def tick(send, now=None, planner=None, var=None, parser=None):
 
         missing = stale(newest, now)
         nxt = week_context.week_start(today=now.date())
+        # An export nobody asked for, loaded after next week's plan went out: the plan
+        # was built without the lifts in it.
+        was = state["sent"].get(week_key(nxt), {}).get("strong")
+        lead = "Updated plan, with the new Strong export:"
+        newer = was and (built_on(var) or 0) > was
+        if newer and _plan(state, nxt, send, planner, lead, var=var):
+            done.append("refreshed after a newer strong export")
         if (
             now.weekday() == SUNDAY
             and CHECK_HOUR <= now.hour <= LAST_HOUR
@@ -299,7 +319,9 @@ def tick(send, now=None, planner=None, var=None, parser=None):
                     done.append(f"asked for {kind}")
             fresh_strong = newest["strong"] == now.date() and loaded("strong", var)
             due = fresh_strong or now.hour >= PLAN_HOUR
-            if due and _plan(state, nxt, send, planner, "Next week's plan:", built_without=missing):
+            if due and _plan(
+                state, nxt, send, planner, "Next week's plan:", built_without=missing, var=var
+            ):
                 done.append(f"sent {week_key(nxt)}")
 
         if (
@@ -323,7 +345,7 @@ def replan(send, now=None, planner=None, var=None):
         planner = plan.run
     now = now or datetime.now()
     with _locked(var) as state:
-        if refresh(state, now, send, planner, retry=RETRY_ASK) is None:
+        if refresh(state, now, send, planner, retry=RETRY_ASK, asked=True, var=var) is None:
             send(None, "Nothing left to plan this week.")
 
 

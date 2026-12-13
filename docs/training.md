@@ -168,8 +168,9 @@ Rush's hourly tick runs `lab training tick`'s logic:
 |---|---|
 | Sunday 18:00–23:00 | Asks for any stale input (Strong over 6 days, Health over 36 h); sends next week's plan once a Strong export lands that day, or at 20:00 regardless |
 | Daily from 21:00 | Asks for Health if the nightly Shortcut hasn't landed in 36 h |
-| A file he asked for arrives | Refreshes the plan once Dagster loads it: next week whole, or this week's remaining days |
-| `/replan` in chat, or `lab training replan` | Same refresh, now |
+| A Strong export he did not ask for is loaded after next week's plan went out | Refreshes that plan once (`strong` in `deliver.json` is the export a plan was built on) |
+| A file he asked for arrives | Refreshes the plan once Dagster loads it: next week whole, or this week's remaining days (from today before noon, else tomorrow) |
+| `/replan` in chat, `Replan` in Workouts, or `lab training replan` | Same refresh, now, from today at any hour: today keeps only the hours still ahead, and once Strong or Health has a session today the plan starts tomorrow |
 | `/plan`, `/plan next`, `/plan 2026-W47` in chat | Texts that week's stored plan (this week by default); never plans |
 
 `lab training send [--week]` texts an existing plan. State: `var/training/deliver.json`.

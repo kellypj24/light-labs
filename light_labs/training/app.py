@@ -508,7 +508,8 @@ class App:
             '<div class="row"><button class="go" name="action" value="note">Log note</button>'
             '<button name="action" value="replan">Replan</button>'
             '<button name="action" value="undo">Undo last note</button></div></form>'
-            '<p class="meta">Replan redoes the rest of this week, around the note if there is one.</p>'
+            '<p class="meta">Replan redoes this week from today (from tomorrow once '
+            "today's session is logged), around the note if there is one.</p>"
         )
 
     def day_page(self, picked):

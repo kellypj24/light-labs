@@ -380,6 +380,40 @@ class RunTest(unittest.TestCase):
         self.assertNotIn(["06:00", "08:00"], days["2026-11-18"]["free"])
         self.assertTrue(all(a >= "08:00" or b <= "06:00" for a, b in days["2026-11-18"]["free"]))
 
+    def test_a_plan_covering_today_keeps_only_the_hours_ahead(self):
+        """Wed 17:36, nothing logged: today is planned again, from 17:45."""
+        days = good_plan()["days"]
+        brain = FakeBrain([json.dumps({"glance": "g", "days": days[2:], "summary": {}})] * 2)
+        wed = MON + timedelta(days=2)
+        with mock.patch.object(plan, "logged", return_value={}):
+            plan.run(
+                "2026-W47", brain=brain, var=self.var, ctx=ctx(), from_date=wed,
+                now=datetime(2026, 11, 18, 17, 36),
+            )  # fmt: skip
+        asked = json.loads(brain.asked[0].split("per day:\n")[1].split("\n\n")[0])
+        self.assertEqual(asked[0]["date"], "2026-11-18")
+        self.assertEqual(asked[0]["free"], [["17:45", "21:00"]])
+        self.assertEqual(asked[1]["free"], [["05:00", "21:00"]])
+
+    def test_a_session_logged_today_stands_and_the_plan_starts_tomorrow(self):
+        days = good_plan()["days"]
+        brain = FakeBrain([json.dumps({"glance": "g", "days": days[3:], "summary": {}})] * 2)
+        wed = MON + timedelta(days=2)
+        did = {wed.isoformat(): [{"kind": "lifting", "minutes": 25}]}
+        with mock.patch.object(plan, "logged", return_value=did):
+            out, _ = plan.run(
+                "2026-W47", brain=brain, var=self.var, ctx=ctx(), from_date=wed,
+                now=datetime(2026, 11, 18, 17, 36),
+            )  # fmt: skip
+        self.assertIn("**Wed Nov 18**: done: lifting 25 min.", out.read_text())
+        self.assertIn("Replanning from 2026-11-19", brain.asked[0])
+        sun = datetime(2026, 11, 22, 17, 36)
+        with (
+            mock.patch.object(plan, "logged", return_value={"2026-11-22": [{"kind": "run"}]}),
+            self.assertRaisesRegex(RuntimeError, "no day is left"),
+        ):
+            plan.run("2026-W47", brain=brain, var=self.var, ctx=ctx(), now=sun)
+
     def replan(self, did, injured=False):
         """Replan W47 from Wed over a full-week plan; `did` is what `logged` returns."""
         (self.var / "training" / "plans").mkdir()
