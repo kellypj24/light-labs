@@ -41,8 +41,8 @@
       "dln": "DLN-101",
       "name": "Guts Man",
       "role": "robot-master",
-      "job": "Builds dbt models in analytics/ over the lab's own eval data. In training: earns the dbt-model weapon by matching reference models on the dbt-model stage.",
-      "model": "tbd: dbt-model fight",
+      "job": "Builds dbt models in analytics/ over the lab's own eval data. In training: earns the dbt-model weapon by matching reference models on the dbt-model stage; rebuilds the lab's committed models nightly, code-graded, with a Claude ladder for the ones he fails (docs/guts-man.md).",
+      "model": "ollama:qwen2.5:14b",
       "status": "training",
       "commissioned": "2026-10-12",
       "skills": [

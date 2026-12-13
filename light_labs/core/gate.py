@@ -51,6 +51,10 @@ SOURCES = {
     "roll/fix": set(),  # a held Dependabot PR: its notes, CI log and PJ's replies about it
     "roll/calibrate": set(),
     "evals": set(),
+    # Guts Man's rebuild ladder (agents/guts_man/rebuild.py): model and column
+    # descriptions from analytics/, the SQL of a failed attempt and its dbt error with
+    # quoted literals removed. No rows.
+    "guts-man/rebuild": set(),
     # Weekly plan: PJ's training logs, goals.md, free windows (no event titles) and the
     # forecast. Allowed and recorded (docs/plans/training.md, decided 2026-11-08). His
     # notes add kind, date and duration per row (training/notes.py `line`) and an
