@@ -247,6 +247,9 @@ _Updated 2026-12-13._
   settled none of 5. About $0.55 of Claude. Since then his model is unloaded before each
   build, and a task sonnet could not write gets a sonnet-written spec in words
   (docs/guts-man.md, Specs), checked for SQL, and is attempted again with it.
+  After three runs (22 of 27 models): 2 alone, 3 by haiku, 4 by sonnet, 4 unsolved, 9
+  capped. The three first-run unsolved models all passed with a spec (him, haiku,
+  sonnet). Join is 0 of 6. A capped task now comes back after the untried ones.
 
 ## Next
 
