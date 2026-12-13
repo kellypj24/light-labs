@@ -29,6 +29,11 @@ CHORES_BRAIN = os.environ.get("ROLL_CHORES_BRAIN", "ollama:llama3.1:8b")
 # The checkouts `/chores` and `lab roll chores --all` cover: comma-separated, `:admin` on a
 # repo whose merges go past a required review. Empty: chores run only with -C.
 CHORES_REPOS = os.environ.get("ROLL_CHORES_REPOS", "")
+# The tiers Roll merges on her own yes once `lab roll earning` says they are earned:
+# comma-separated, empty by default. PJ's switch; code never sets it.
+CHORES_EARNED = tuple(
+    t.strip() for t in os.environ.get("ROLL_CHORES_EARNED", "").split(",") if t.strip()
+)
 # Claude models big brother climbs, cheapest first.
 CHORES_LADDER = tuple(
     m.strip()
@@ -79,8 +84,10 @@ def chores_all(apply):
     from light_labs.core.store import Store
 
     HOME.mkdir(parents=True, exist_ok=True)
+    store = Store(HOME)
+    _, earned = chores.standing(store, CHORES_BRAIN, HOME, CHORES_EARNED)
     results = chores.run_all(
-        Store(HOME), CHORES_REPOS, CHORES_BRAIN, apply=apply, ladder=CHORES_LADDER
+        store, CHORES_REPOS, CHORES_BRAIN, apply=apply, ladder=CHORES_LADDER, earned=earned
     )
     if results is None:
         return "Roll: chores are already running."

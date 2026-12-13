@@ -25,8 +25,8 @@ subscription) decides; code guards both.
 
 | Step | Who | What |
 |---|---|---|
-| Answer | Roll, local (`ROLL_CHORES_BRAIN`, default `ollama:llama3.1:8b`) | "Safe to merge with no human review?" yes/no by token probability, from her rules, the PR and what code found in the repo (below). Recorded, never acted on. Skipped while a fight runs. |
-| Guard | code | Dependabot author, CI green, mergeable, and main has not changed the PR's directory (`.github/` for root PRs) since its head: CI that never ran against current code doesn't count. Otherwise HOLD without calling Claude; a stale PR gets `@dependabot rebase` on `--apply` and is decided again at its new head. CI still running or mergeability `UNKNOWN` (GitHub recomputes it after every push to main) is not a decision: the PR shows `later`, nothing is recorded, and the next run decides. |
+| Answer | Roll, local (`ROLL_CHORES_BRAIN`, default `ollama:llama3.1:8b`) | "Safe to merge with no human review?" yes/no by token probability, from her rules, the PR and what code found in the repo (below). Recorded; acted on only in a tier she has earned ("Earning patch"). Skipped while a fight runs. |
+| Guard | code | Dependabot author, CI green, mergeable, and main has not changed the PR's directory (`.github/` for root PRs; every directory its files are in for a grouped PR) since its head: CI that never ran against current code doesn't count. Otherwise HOLD without calling Claude; a stale PR gets `@dependabot rebase` on `--apply` and is decided again at its new head. CI still running or mergeability `UNKNOWN` (GitHub recomputes it after every push to main) is not a decision: the PR shows `later`, nothing is recorded, and the next run decides. |
 | Decide | Claude, cheapest first | Every review starts at haiku and climbs `ROLL_CHORES_LADDER` (default `haiku,sonnet,opus`) only while it isn't settled; see below. Haiku reads the PR only; the rungs above get read-only Read/Grep/Glob in the repo. Each rung answers MERGE, HOLD or ESCALATE, and critiques Roll's answer. |
 | Merge | code, `--apply` only | `gh pr merge --squash --match-head-commit <reviewed sha>`, plus `--admin` when the run passes it; the squash body says who decided. At most one merge per directory per run (lock files conflict; Dependabot rebases the rest) and 10 in 24 hours across repos. Past the cap a PR is `later`, checked before Roll or Claude is asked, and nothing is recorded. |
 
@@ -107,8 +107,10 @@ A record from before the number was written gets its version from its `created` 
 ## The ladder
 
 Code sets a tier from the bump: patch of lock files only; minor; major (0.x minor counts,
-and so do files beyond lock files). Notes that mention a breaking change, deprecation or
-removal go one tier up. The tier no longer picks the model; it sets the floor, the lowest
+and so do files beyond lock files). A grouped PR is major, except a group of one
+dependency across directories (`group-by: dependency-name`; its title carries no
+versions), which takes the largest of its jumps from the PR body. Notes that mention a
+breaking change, deprecation or removal go one tier up. The tier no longer picks the model; it sets the floor, the lowest
 rung whose MERGE stands alone (patch: haiku, minor: sonnet, major: opus).
 
 | A rung answers | What happens |
@@ -250,8 +252,36 @@ lab roll earning
 | Step | Rule |
 |---|---|
 | Shadow | 30 live patch answers under the current brain, `ANSWER` and `HARNESS`: 95% agreement, no false yes. Replayed fixtures do not count. |
-| Audited merges | Her yes merges. Haiku reviews every one after the merge for the first 30, then 1 in 5. Her no goes to the ladder as today. |
+| Audited merges | Her yes merges. Big brother reviews every one after the merge for the first 30, then 1 in 5. Her no goes to the ladder as today. |
 | Rollback | One audited false yes, or main's CI going red on her merge, returns the tier to shadow. So does any change to her brain, `ANSWER` or `HARNESS`. |
 
-Built so far: the challenges, the bound and the shadow count. The merge path and the
-audit are not built; they follow a passed shadow run and PJ's go-ahead.
+**Her merges** need two things: a grant and PJ's switch.
+
+- A **grant** is written to `var/roll/earned.json` when the bound and the shadow run are
+  both met, for the brain, `ANSWER` and `HARNESS` they were met under. It is not measured
+  again while it stands: after it, only her audited yeses get a label, so live agreement
+  no longer means what it did in shadow.
+- The **switch** is `ROLL_CHORES_EARNED=patch` in `.env`, empty by default. PJ sets it;
+  code never does. Without it a grant is recorded and merges nothing.
+
+With both, a patch PR that passes code's guards (CI, mergeable, Dependabot's commits
+only, main not moved, the daily cap) and gets her yes with no veto is squash-merged
+before any Claude call. Her no, or a veto over her yes, goes to the ladder as before.
+The record has `own` (tier, grant, her merge count under it), `reason: roll merged on
+her own` and the merge commit.
+
+**The audit** is the ladder after the merge, in the same run: haiku first, climbing if he
+escalates, reading the same text as a review before a merge, so his verdict is a label
+under the same `REVIEW`. (A rung with tools reads the repo with the merge already on
+main.) Every merge is audited up to the 30th under a grant; past that, the ones where a
+hash of repo, PR and head is 0 mod 5, so neither model picks. A merge that is not
+audited has no `big_brother` and is no label: no fixture, no scorecard row, no
+calibration pair. An audit Claude could not be reached for stays `due` and is asked
+again on the next run.
+
+**Rollback.** An audit HOLD (or no rung deciding) is a false yes. The next run also
+reads main's check runs on each of her merge commits; a failed one counts the same. The
+tier is revoked in `earned.json` with the PR and the reason, the run's summary to PJ
+says so, and nothing is reverted: the PR stays merged for PJ to look at. Shadow starts
+again at 0 from the revocation: `lab roll earning` counts only live answers after it.
+A change to her brain, `ANSWER` or `HARNESS` ends the grant the same way.
