@@ -9,7 +9,17 @@
     how deterministic work (git, GitHub, checks, waiting) shows apart from the model's
     own. The response that made the call is split evenly over the calls it made, so its
     tokens are what Claude spent deciding on this one.
+
+    A table, not a view: seven models read it, and as a view each of them parsed every
+    transcript again (over 4 GB). A call copied into two transcripts with one timestamp
+    keeps the same copy on every build (`first_copy`).
 #}
+
+{{ config(materialized='table') }}
+
+{% set first_copy %}
+    recorded_at, is_subagent, session_id, agent_id NULLS FIRST, record_uuid, project, worktree
+{%- endset %}
 
 WITH records AS (
 
@@ -22,6 +32,7 @@ WITH records AS (
         worktree,
         message_id,
         recorded_at,
+        record_uuid,
         message_content
     FROM {{ ref('stg_claude_records') }}
     WHERE
@@ -41,6 +52,7 @@ blocks AS (
         records.worktree,
         records.message_id,
         records.recorded_at,
+        records.record_uuid,
         UNNEST(FROM_JSON(records.message_content, '["JSON"]')) AS block
     FROM records
 
@@ -77,7 +89,9 @@ calls AS (
             '"'''
         ) AS touched_path,
         block ->> '$.input.command' AS raw_command,
-        ROW_NUMBER() OVER (PARTITION BY block ->> '$.id' ORDER BY recorded_at) AS call_number
+        ROW_NUMBER() OVER (
+            PARTITION BY block ->> '$.id' ORDER BY {{ first_copy }}
+        ) AS call_number
     FROM blocks
     WHERE
         record_type = 'assistant'
@@ -92,7 +106,7 @@ tool_results AS (
         block ->> '$.tool_use_id' AS tool_use_id,
         COALESCE(CAST(block ->> '$.is_error' AS BOOLEAN), FALSE) AS is_error,
         ROW_NUMBER() OVER (
-            PARTITION BY block ->> '$.tool_use_id' ORDER BY recorded_at
+            PARTITION BY block ->> '$.tool_use_id' ORDER BY {{ first_copy }}
         ) AS result_number
     FROM blocks
     WHERE

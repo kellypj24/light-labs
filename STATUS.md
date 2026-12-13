@@ -229,10 +229,14 @@ _Updated 2026-12-13._
 
   An earlier run that day (`dbt-model-20261213T172928Z`) was cancelled by the heavy guard
   at 0 of 297: a database check started beside it grew swap.
-  20 of the lab's 27 intermediate and mart models are tasks (aggregate 6, join 6, window
-  5, json 3), each proven by building its committed SQL twice on the real database. The
-  other 7 read `int_claude_tool_calls`, a view that needs more than the sandbox's 4 GB
-  and numbers tied rows in no fixed order; they are skipped each night with the reason.
+  20 of the lab's 27 intermediate and mart models were tasks on 2026-12-13 (aggregate 6,
+  join 6, window 5, json 3), each proven by building its committed SQL twice on the real
+  database. The other 7 read `int_claude_tool_calls`, then a view that needed more than
+  the sandbox's 4 GB and numbered tied rows in no fixed order. It is now a table with a
+  full tie-break (built twice on the real database: same 11,463 rows), so the 6 models
+  downstream should become tasks after the next hourly build; not yet proven with
+  `lab guts-man rebuild --oracle`. `int_claude_tool_calls` itself stays skipped: its own
+  build needs more than 4 GB.
 
 ## Next
 
@@ -362,10 +366,6 @@ _Updated 2026-12-13._
 - Eval storage: keep results indefinitely under `var/evals/<stage>/<run_id>.*` (today
   flat, ~4 MB) and prune `var/evals/cache/` (17 MB, rebuildable) past 30 days? Proposed,
   not agreed.
-
-- Guts Man's 7 skipped models: store `int_claude_tool_calls` as a table and give its
-  `ROW_NUMBER` and `ARG_MAX` a tie-breaker, so they become tasks? Recommended; it also
-  makes the hourly build's output repeatable. Not done: it changes committed analytics.
 
 ## Blocked on
 
