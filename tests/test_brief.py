@@ -86,6 +86,16 @@ class BriefTest(unittest.TestCase):
         self.assertIn("CI failing on kellypj24/dentasys-modernization: CI", text)
         self.assertEqual(set(ids), {"m0", "m1"})
 
+    def test_a_failing_canary_is_not_failing_ci(self):
+        status = {"open_prs": [], "ci_failing": {
+            "kellypj24/data-engineering": ["Python next"],
+            "kellypj24/scouter": ["CI", "python next"],
+            "kellypj24/recoup": ["Python next"],
+        }}  # fmt: skip
+        safe, local = brief.github(status)
+        self.assertEqual(safe["ci_failing"], {"kellypj24/scouter": ["CI"]})
+        self.assertEqual(local["ci_failing"], {})
+
     def test_mail_is_recent_needs_reply_or_a_deadline(self):
         self.mail(
             {"from": "A <a@acme.com>", "subject": "old", "hours_ago": 40},
