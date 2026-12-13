@@ -222,7 +222,8 @@ class AppTest(unittest.TestCase):
         self.settle()
         self.assertEqual((self.read, self.replans), (["a cold"], []))
         self.assertIn("sick (a cold)", self.call("/")[1])
-        self.call("/note", {"action": "replan", "text": "still sick", "back": "//evil.example"})
+        to = self.call("/note", {"action": "replan", "text": "still sick", "back": "/d/" + TUE})
+        self.assertEqual(to, (303, "/d/2026-11-23"))  # today's card, not the day pressed on
         self.settle()
         self.assertEqual((self.read, self.replans), (["a cold", "still sick"], ["2026-W48"]))
         body = self.call("/")[1]
@@ -234,6 +235,8 @@ class AppTest(unittest.TestCase):
 
     def test_replan_without_a_note_and_an_empty_note(self):
         self.assertEqual(self.call("/note", {"action": "note", "text": "  "}), (303, "/"))
+        bad = {"action": "note", "text": "  ", "back": "//evil.example"}
+        self.assertEqual(self.call("/note", bad), (303, "/"))
         self.settle()
         self.assertEqual(self.read, [])
         self.call("/note", {"action": "replan"})

@@ -620,7 +620,10 @@ def handler(app):
             if path == "/check":
                 return self._check(form)
             if path == "/note":
-                app.note(form.get("action", ""), form.get("text", ""))
+                action = form.get("action", "")
+                app.note(action, form.get("text", ""))
+                if action == "replan":  # a replan changes today onward: show that card
+                    return self._send(303, "", location=f"/d/{app.today().isoformat()}")
                 back = form.get("back", "")
                 ok = back.startswith("/d/") and _DATE.fullmatch(back[3:])
                 return self._send(303, "", location=back if ok else "/")
