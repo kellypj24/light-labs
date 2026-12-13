@@ -185,7 +185,7 @@ Boss fights and results:
 
 ```bash
 just eval reply-draft mega-man,bass 3          # fight; results to var/evals, then var/lab.duckdb
-just eval dbt-model proto-8b,proto-coder 3     # Guts Man has no model yet, so no mega-man
+just eval dbt-model mega-man,proto-coder 3     # mega-man is Guts Man's model from dln.json
 just analytics                                 # re-ingest var/evals and dbt build the marts
 just runs                                      # recent runs from marts.fct_eval_runs
 uv run lab evals scoreboard                    # weapons, autonomy, calibration, Claude's share (Markdown)

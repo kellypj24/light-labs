@@ -40,8 +40,8 @@ _Updated 2026-12-13._
   unreachable since 2026-12-05.
 - No lab-wide local model (PJ 2026-12-13): a fight's `mega-man` is the model the stage's
   robot runs that stage on, from `dln.json` (its weapon's brain, else its `model`). On
-  Roll's stages that is `qwen2.5:14b`; `proto-8b` is `llama3.1:8b` as a challenger. Guts
-  Man has no model, so his stage has no mega-man. `ROLL_CHORES_BRAIN` defaults to Roll's
+  Roll's stages that is `qwen2.5:14b`; `proto-8b` is `llama3.1:8b` as a challenger. On
+  Guts Man's it is `qwen2.5:14b` too. `ROLL_CHORES_BRAIN` defaults to Roll's
   `model`. `lab roster` lists env model settings that differ from `dln.json` (a fight
   reads the file, not the env).
 - Roll (DLN-102) live: Dependabot chores across PJ's repos (`lab roll chores`), mail
