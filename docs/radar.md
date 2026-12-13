@@ -64,6 +64,7 @@ only; earlier ones stay in `digests/`.
 
 `lab radar person "<name>"` shows one person's identities and timeline.
 `lab radar sync --source addressbook` runs one source.
+`lab radar dnc add "<name>"` puts a person on do-not-contact (below); also `remove`, `list`.
 
 ## Permissions
 
@@ -149,8 +150,23 @@ that live only on another device.
 | `circles.yaml` | cadence per circle; people by name, phone, email or `p_` id |
 | `overrides.yaml` | `me`, `merge`, `split`, `ignore` (incl. `*@domain`), `names`, `tags` |
 | `review_matches.csv` | fuzzy pairs; set `decision` to `merge` or `different` |
+| `do-not-contact.yaml` | written by `lab radar dnc`: people Radar never suggests |
 
 Examples are in `light_labs/radar/examples/`. `lab radar init` copies them over without overwriting.
+
+### Do not contact
+
+`lab radar dnc add "<name>"` takes a name, part of one, or a `p_` id, and refuses when
+several people match. The person leaves the weekly picks, the network picks, the monthly
+stats and bootstrap proposals, the same as `ignore` in `overrides.yaml`. The `person`
+command still shows them, and Contacts and Messages are not touched. The entry stores
+their phones and emails as of that day, so renaming the card doesn't lift it, and a new
+number on the same card is covered through the old ones. A card with no phone or email
+is held by its `p_` id. `add` and `remove` re-resolve
+people at once, with no source sync. A digest already written keeps the name until the
+next `lab radar weekly`. The digest never mentions the list.
+
+### Identity resolution
 
 Identity resolution has four steps, in order:
 1. Exact phones and emails from a contact card.
@@ -182,7 +198,7 @@ Identity resolution has four steps, in order:
   escapes Markdown, caps their length, and its header tells the reader to treat them as
   data, not instructions.
 - **Wipe:** `lab radar purge` deletes the database, exports, digests, the page's copy and Rush's
-  marker, logs, review file and the shared digest. `--all` also deletes your config; `lab radar helper uninstall` and
+  marker, logs, review file and the shared digest. `--all` also deletes your config and the do-not-contact list; `lab radar helper uninstall` and
   `lab radar schedule uninstall` remove the helper and the LaunchAgents. Remove the FDA entry in Settings by hand.
 
 ## Adding a source

@@ -1,4 +1,4 @@
-"""`lab radar`: sync, bootstrap, weekly, person, doctor, purge, helper, schedule.
+"""`lab radar`: sync, bootstrap, weekly, person, dnc, doctor, purge, helper, schedule.
 
 Parsers only at import time; the handlers import Radar's modules, which need the `radar`
 dependency group (`uv run --group radar lab radar ...`).
@@ -31,9 +31,17 @@ def register(sub) -> None:
     pe = cmd.add_parser("person", help="one person's identities, metrics and timeline")
     pe.add_argument("name")
     pe.add_argument("--limit", type=int, default=30)
+    d = cmd.add_parser("dnc", help="do-not-contact: people Radar never suggests")
+    dcmd = d.add_subparsers(dest="dnc_cmd", required=True)
+    for action, text in (("add", "never suggest this person"), ("remove", "suggest them again")):
+        da = dcmd.add_parser(action, help=text)
+        da.add_argument("name", help="a name, part of one, or a p_ id")
+    dcmd.add_parser("list", help="who is on it")
     cmd.add_parser("doctor", help="permissions, the helper and data freshness, with fixes")
     pu = cmd.add_parser("purge", help="delete everything Radar stored, incl. the shared digest")
-    pu.add_argument("--all", dest="all_", action="store_true", help="also config and overrides")
+    pu.add_argument(
+        "--all", dest="all_", action="store_true", help="also config, overrides and do-not-contact"
+    )
     pu.add_argument("--yes", action="store_true")
     h = cmd.add_parser("helper", help="the Messages export helper (the only code with FDA)")
     hcmd = h.add_subparsers(dest="helper_cmd", required=True)
@@ -57,6 +65,7 @@ def run(args) -> int:
         "bootstrap": bootstrap,
         "weekly": weekly,
         "person": person,
+        "dnc": dnc_cmd,
         "doctor": doctor_cmd,
         "purge": purge,
         "page": page_cmd,
@@ -223,6 +232,42 @@ def person(args) -> int:
     return 0
 
 
+def dnc_cmd(args) -> int:
+    from light_labs.radar import dnc, resolve
+    from light_labs.radar.db import connect
+
+    paths, settings = _setup()
+    if args.dnc_cmd == "list":
+        entries = dnc.load(paths.do_not_contact)
+        for e in entries:
+            print(f"{e.name}  (added {e.added})")
+        if not entries:
+            print("no one is on do-not-contact")
+        return 0
+    con = connect(paths.db)
+    try:
+        if args.dnc_cmd == "add":
+            entry = dnc.add(con, paths.do_not_contact, args.name, datetime.now().date())
+            if entry is None:
+                print(f"already on do-not-contact: {args.name}")
+                return 0
+            print(f"{entry.name}: on do-not-contact; Radar won't suggest them")
+        else:
+            entry = dnc.remove(paths.do_not_contact, args.name)
+            print(f"{entry.name}: off do-not-contact")
+        # Re-resolve now, without a source sync, so the next `weekly` is already right.
+        con.begin()
+        resolve.resolve(con, paths, settings)
+        con.commit()
+    except dnc.DncError as e:
+        print(e)
+        return 1
+    finally:
+        con.close()
+    paths.db.chmod(0o600)
+    return 0
+
+
 def doctor_cmd(args) -> int:
     from light_labs.radar import doctor
 
@@ -254,7 +299,7 @@ def purge(args) -> int:
     if settings.shared_dir:  # also when sharing is off now: an earlier run may have shared
         targets.append(settings.shared_dir / "weekly-digest.md")
     if args.all_:
-        targets += [paths.config, paths.circles, paths.overrides]
+        targets += [paths.config, paths.circles, paths.overrides, paths.do_not_contact]
     existing = [t for t in targets if t.exists()]
     if not existing:
         print("nothing to purge")

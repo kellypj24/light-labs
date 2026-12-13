@@ -8,6 +8,7 @@ accounts). Everything else from `fuzzy_review_floor` up goes to review_matches.c
 
 overrides.yaml (see examples/overrides.example.yaml) refers to people by identity
 (phone, email, LinkedIn URL), by `*@domain`, or by a card's exact display name.
+People on do-not-contact.yaml (radar/dnc.py) are ignored like `ignore` in overrides.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ import duckdb
 import yaml
 from rapidfuzz import fuzz, process
 
-from light_labs.radar import normalize
+from light_labs.radar import dnc, normalize
 from light_labs.radar.config import Paths, Settings
 
 SOURCE_PRIORITY = {"addressbook": 0, "contacts": 1, "linkedin": 2, "gmail": 3, "calendar": 4}
@@ -165,7 +166,8 @@ def resolve(con: duckdb.DuckDBPyConnection, paths: Paths, settings: Settings) ->
     for a, b, _ in auto:
         uf.union(a, b)
 
-    ignored = set().union(*(nodes_for(r) for r in ov.ignore)) if ov.ignore else set()
+    dnc_idents, dnc_people = dnc.nodes(paths.do_not_contact)
+    ignored = dnc_idents.union(*(nodes_for(r) for r in ov.ignore))
     names_by_node = {n: v for ref, v in ov.names.items() for n in nodes_for(ref)}
     tags_by_node = {n: t for ref, ts in ov.tags.items() for n in nodes_for(ref) for t in ts}
 
@@ -197,7 +199,7 @@ def resolve(con: duckdb.DuckDBPyConnection, paths: Paths, settings: Settings) ->
                 first("title"),
                 cards[bday_card]["birthday"] if bday_card else None,
                 cards[bday_card]["has_year"] if bday_card else None,
-                any(m in ignored for m in members),
+                person_id in dnc_people or any(m in ignored for m in members),
                 now,
             )
         )

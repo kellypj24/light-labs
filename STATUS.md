@@ -165,7 +165,9 @@ _Updated 2026-12-06._
   access checks); `weekly` leaves a date in `var/radar/ready.json` and Rush's tick texts
   the link (`RADAR_URL`), never a name. Built, not yet switched on: after the merge PJ
   runs `lab radar schedule install`, the `tailscale serve` line in docs/radar.md, and
-  sets `RADAR_URL` in `.env`. Run Radar commands with `uv run lab
+  sets `RADAR_URL` in `.env`. `lab radar dnc add|remove|list` keeps a person out of
+  every pick (`do-not-contact.yaml`, read at resolve); `dnc list` prints names and is
+  not yet in `~/.claude/private-paths`. Run Radar commands with `uv run lab
   radar ...` from the checkout: the bare `lab` tool install is unlocked (DuckDB 1.5.6,
   can't read the 2.0 database).
 - `lab dash` (`light_labs/dash`, docs/dash.md): PJ's terminal dashboard. Live Claude
