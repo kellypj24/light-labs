@@ -108,6 +108,14 @@ def cmd_heavy(args):
         why = heavy.too_busy(r, procs) or heavy.hot(r)
         print(f"start a heavy job: {'no, ' + why if why else 'yes'}")
         return
+    if args.cmd == "wait":
+        started = time.monotonic()
+        why = heavy.wait_free(args.minutes * 60, out=lambda line: print(line, flush=True))
+        waited = f"after {(time.monotonic() - started) / 60:.0f} min"
+        if why:
+            sys.exit(f"still blocked {waited}: {why}")
+        print(f"free {waited}: lock free, machine fit")
+        return
     if args.cmd == "watch":
         from light_labs.core import monitor
 
@@ -1545,6 +1553,10 @@ def parser():
     heavy_p = sub.add_parser("heavy", help="one heavy job at a time, with kill switches")
     hcmd = heavy_p.add_subparsers(dest="cmd", required=True)
     hcmd.add_parser("status", help="who holds the lock; is the machine fit for a heavy job")
+    hwait_p = hcmd.add_parser(
+        "wait", help="hold until the lock is free and the machine is fit; exit 1 if it never is"
+    )
+    hwait_p.add_argument("--minutes", type=float, default=30, help="longest wait (default 30)")
     hwatch_p = hcmd.add_parser("watch", help="live view: job progress, machine, Dagster, history")
     hwatch_p.add_argument("--every", type=float, default=3.0, help="seconds between refreshes")
     hrun_p = hcmd.add_parser("run", help="run a command as a heavy job: lab heavy run fight -- ...")
