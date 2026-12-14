@@ -657,3 +657,77 @@ class ChecksStateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CiTest(RepoCase):
+    RUNS = (
+        {"databaseId": 7, "workflowName": "CI", "status": "completed", "conclusion": "failure",
+         "headSha": "abc1234def", "headBranch": "main", "event": "push",
+         "createdAt": "2026-10-12T23:00:00Z"},
+        {"databaseId": 6, "workflowName": "Python next", "status": "completed",
+         "conclusion": "success", "headSha": "abc1234def", "headBranch": "main",
+         "event": "schedule", "createdAt": "2026-10-12T12:00:00Z"},
+        {"databaseId": 5, "workflowName": "CI", "status": "completed", "conclusion": "success",
+         "headSha": "0001234def", "headBranch": "main", "event": "push",
+         "createdAt": "2026-10-11T23:00:00Z"},
+    )  # fmt: skip
+
+    def view(self, args):
+        if "--log-failed" in args:
+            return "Tests\tstep\tAssertionError: 1 != 2\nTests\tstep\t##[error]exit 1"
+        if "jobs" in args:
+            return '{"jobs": [{"name": "Tests", "conclusion": "failure"}, {"name": "Hooks", "conclusion": "success"}]}'
+        return json.dumps(self.RUNS[0])
+
+    def test_latest_run_of_each_workflow_and_why_one_failed(self):
+        self.repo.responses[("run", "list")] = json.dumps(list(self.RUNS))
+        self.repo.responses[("run", "view")] = self.view
+        out = io.StringIO()
+        self.assertFalse(gitops.ci(self.repo, out=out, now=NOW))
+        text = out.getvalue()
+        self.assertIn("failure     CI  main@abc1234  push  1h ago  run 7", text)
+        self.assertIn("success     Python next  main@abc1234  schedule  12h ago  run 6", text)
+        self.assertNotIn("run 5", text)  # an older CI run
+        self.assertIn("--- CI (run 7): Tests", text)
+        self.assertIn("AssertionError: 1 != 2", text)
+        asked = next(c for c in self.repo.calls if c[:2] == ("run", "list"))
+        self.assertEqual(asked[asked.index("--branch") + 1], "main")
+
+    def test_all_green_passes_and_reads_no_log(self):
+        self.repo.responses[("run", "list")] = json.dumps(list(self.RUNS[1:]))
+        out = io.StringIO()
+        self.assertTrue(gitops.ci(self.repo, workflow="CI", out=out, now=NOW))
+        self.assertFalse(any(c[:2] == ("run", "view") for c in self.repo.calls))
+        asked = next(c for c in self.repo.calls if c[:2] == ("run", "list"))
+        self.assertEqual(asked[asked.index("--workflow") + 1], "CI")
+
+    def test_wait_holds_until_no_run_is_going_and_a_pr_names_the_branch(self):
+        going = [dict(self.RUNS[1], status="in_progress", conclusion="")]
+        replies = [json.dumps(going), json.dumps(going), json.dumps(list(self.RUNS[1:2]))]
+        self.repo.responses[("run", "list")] = lambda a: (
+            replies.pop(0) if len(replies) > 1 else replies[0]
+        )
+        self.repo.responses[("pr", "view")] = '{"headRefName": "feature/x"}'
+        naps, out = [], io.StringIO()
+        self.assertTrue(gitops.ci(self.repo, pr=9, wait=True, out=out, sleep=naps.append, now=NOW))
+        self.assertEqual(len(naps), 2)
+        asked = next(c for c in self.repo.calls if c[:2] == ("run", "list"))
+        self.assertEqual(asked[asked.index("--branch") + 1], "feature/x")
+        out = io.StringIO()
+        self.repo.responses[("run", "list")] = json.dumps(going)
+        self.assertFalse(
+            gitops.ci(self.repo, wait=True, timeout=0, out=out, sleep=naps.append, now=NOW)
+        )
+        self.assertIn("still running after 0 min", out.getvalue())
+        self.assertIn("in_progress Python next", out.getvalue())
+
+    def test_one_run_by_id_and_a_branch_with_no_runs(self):
+        self.repo.responses[("run", "view")] = self.view
+        out = io.StringIO()
+        self.assertFalse(gitops.ci(self.repo, run=7, out=out, now=NOW))
+        self.assertIn("run 7", out.getvalue())
+        self.assertFalse(any(c[:2] == ("run", "list") for c in self.repo.calls))
+        self.repo.responses[("run", "list")] = "[]"
+        out = io.StringIO()
+        self.assertTrue(gitops.ci(self.repo, branch="feature/none", out=out))
+        self.assertEqual(out.getvalue(), "no runs on feature/none\n")
