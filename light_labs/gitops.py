@@ -455,15 +455,34 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _STAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ")
 
 
+# A test runner's own account of a failure: unittest's `ERROR: test_x (...)`, pytest's
+# `____ test_x ____` and `E   ...` lines, a Python traceback.
+_TEST_FAILURE = re.compile(r"^(ERROR|FAIL): \S|^_{3,} .+ _{3,}$|^Traceback \(most recent call")
+TRACE_LINES = 25
+
+
 def failed_lines(log, before=40, after=3):
     """The part of a failed job's log that says why: the lines up to the first
     `##[error]`. The end of the log is the job's cleanup steps (a fixer handed only
-    those could not see the terraform error 400 lines up). No marker: the last lines."""
+    those could not see the terraform error 400 lines up). No marker: the last lines.
+    When those lines hold no test failure but the log above them does (a server's access
+    log printed after the traceback pushed it out), the last one leads, then `...`."""
     text = [_STAMP.sub("", _ANSI.sub("", line.split("\t")[-1])) for line in log.splitlines()]
     at = next((i for i, line in enumerate(text) if line.startswith("##[error]")), None)
     if at is None:
         return text[-30:]
-    return text[max(0, at - before) : at + after]
+    start = max(0, at - before)
+    window = text[start : at + after]
+    if any(_TEST_FAILURE.search(line) for line in window):
+        return window
+    above = [i for i in range(start) if _TEST_FAILURE.search(text[i])]
+    if not above:
+        return window
+    first = above[-1]
+    # unittest prints `ERROR: name`, a rule, then the traceback: start at the name.
+    if first >= 2 and re.match(r"^(ERROR|FAIL): \S", text[first - 2]):
+        first -= 2
+    return [*text[first : min(first + TRACE_LINES, start)], "...", *window]
 
 
 class Landed(NamedTuple):
