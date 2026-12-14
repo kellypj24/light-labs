@@ -643,6 +643,17 @@ class ChecksStateTest(unittest.TestCase):
         self.assertEqual(got[:3], ["setup", "Error: Invalid resource type", "##[error]exit 1"])
         self.assertEqual(len(got), 5)
         self.assertEqual(len(gitops.failed_lines("a\tb\tno marker")), 1)
+        noisy = "\n".join(
+            f"job\tstep\t2026-11-09T09:16:18.1Z {line}"
+            for line in ["ok", "ERROR: test_x (tests.T.test_x)", "-" * 70,
+                         "Traceback (most recent call last):", "TypeError: no", "",
+                         *["GET / 200"] * 60, "##[error]exit 1"]
+        )  # fmt: skip
+        got = gitops.failed_lines(noisy)
+        self.assertEqual(got[0], "ERROR: test_x (tests.T.test_x)")
+        self.assertIn("TypeError: no", got[:5])
+        self.assertEqual((got[got.index("...") + 1], got[-1]), ("GET / 200", "##[error]exit 1"))
+        self.assertEqual(len(got), gitops.TRACE_LINES + 1 + 41)  # the failure, ..., the window
         run = {"name": "title", "workflowName": "PR title", "status": "COMPLETED"}
         old = {**run, "conclusion": "CANCELLED", "startedAt": "2026-11-08T18:45:24Z"}
         new = {**run, "conclusion": "SUCCESS", "startedAt": "2026-11-08T18:46:25Z"}
