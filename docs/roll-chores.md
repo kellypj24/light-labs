@@ -26,7 +26,7 @@ subscription) decides; code guards both.
 | Step | Who | What |
 |---|---|---|
 | Answer | Roll, local (`ROLL_CHORES_BRAIN`, default Roll's `model` in `dln.json`) | "Safe to merge with no human review?" yes/no by token probability, from her rules, the PR and what code found in the repo (below). Recorded; acted on only in a tier she has earned ("Earning patch"). Skipped while a fight runs. |
-| Guard | code | Dependabot author, CI green, mergeable, and main has not changed the PR's directory (`.github/` for root PRs; every directory its files are in for a grouped PR) since its head: CI that never ran against current code doesn't count. Otherwise HOLD without calling Claude; a stale PR gets `@dependabot rebase` on `--apply` and is decided again at its new head. CI still running or mergeability `UNKNOWN` (GitHub recomputes it after every push to main) is not a decision: the PR shows `later`, nothing is recorded, and the next run decides. |
+| Guard | code | Dependabot author, CI green, mergeable, not paused by the repo's own `dependabot.yml` ("A repo's pause"), and main has not changed the PR's directory (`.github/` for root PRs; every directory its files are in for a grouped PR) since its head: CI that never ran against current code doesn't count. Otherwise HOLD without calling Claude; a stale PR gets `@dependabot rebase` on `--apply` and is decided again at its new head. CI still running or mergeability `UNKNOWN` (GitHub recomputes it after every push to main) is not a decision: the PR shows `later`, nothing is recorded, and the next run decides. |
 | Decide | Claude, cheapest first | Every review starts at haiku and climbs `ROLL_CHORES_LADDER` (default `haiku,sonnet,opus`) only while it isn't settled; see below. Haiku reads the PR only; the rungs above get read-only Read/Grep/Glob in the repo. Each rung answers MERGE, HOLD or ESCALATE, and critiques Roll's answer. |
 | Merge | code, `--apply` only | `gh pr merge --squash --match-head-commit <reviewed sha>`, plus `--admin` when the run passes it; the squash body says who decided. At most one merge per directory per run (lock files conflict; Dependabot rebases the rest) and 10 in 24 hours across repos. Past the cap a PR is `later`, checked before Roll or Claude is asked, and nothing is recorded. |
 
@@ -131,6 +131,40 @@ with green CI is routine. Rungs don't see each other's answers. Every rung asked
 A repo that requires a human review (data-engineering) refuses the merge unless the run
 passes `--admin`, which uses PJ's repo-admin bypass: Claude's review stands in for PJ's.
 Opt in per run, per repo. Required checks have no bypass, so CI must still pass.
+
+## A repo's pause, and advisories
+
+A repo that does not want a bump says so in its `.github/dependabot.yml`, and Dependabot
+still opens security updates past it. Code holds those without asking Claude
+(`chores.paused`), reading the file on the default branch from GitHub once per run:
+
+| In the entry for the PR's ecosystem | Held |
+|---|---|
+| `open-pull-requests-limit: 0` | every PR of that ecosystem |
+| `ignore` with a `dependency-name` and no `versions` or `update-types` | PRs that bump a package the name matches (`hashicorp/*`) |
+
+The ecosystem is read from the branch (`dependabot/<ecosystem>/...`) and matched without
+the directory, so one paused entry holds its ecosystem. The hold is texted like any other
+and merges on PJ's tap. It makes no label and no fixture. Once the repo lifts the pause
+the PR is decided again at the same head. A file that can't be read holds nothing.
+
+The pause is for a vendor advisory: `watch.WATCHES` names the advisory, the repo and the
+PR prepared there to lift the hold (`light_labs/agents/roll/watch.py`). On a run with
+`--all --apply` Roll reads each advisory at most once a week and adds to her summary:
+
+| When | She says |
+|---|---|
+| The advisory was edited since she last read it | The date, its title, the first 300 characters and the PR that lifts the hold |
+| No edit for 28 days | That, and that the hold is still on |
+| The lift PR was closed unmerged | That nothing lifts the hold now; the watch stops |
+
+She does not judge whether the advisory is over: it is edited in place with the old
+entries left below, so no phrase in it says so. PJ reads it and merges the lift PR, which
+ends the watch. State is `var/roll/watch.json`.
+
+| Advisory | Hold | Lifted by |
+|---|---|---|
+| HCSEC-2026-64 (HashiCorp CI breach, 2026-12-05) | data-engineering: the `terraform` entry and `hashicorp/*` Actions | data-engineering #474 |
 
 ## Holds: a dialogue until the merge
 

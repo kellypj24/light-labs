@@ -3,7 +3,7 @@
 Current state only; history is in git and the PRs. Update this file in the same PR as the
 work it describes.
 
-_Updated 2026-12-13._
+_Updated 2026-12-14._
 
 ## Now
 
@@ -54,6 +54,12 @@ _Updated 2026-12-13._
   (data-engineering with `:admin`), daily run at 17:30 (`roll-chores` LaunchAgent). First
   live run merged 10, all settled at haiku>sonnet. First live `Fix it` (data-engineering #371,
   airbyte provider 1.3): opus pushed `86f1908`, CI green, waiting on PJ's Merge tap.
+- HashiCorp's CI breach (HCSEC-2026-64, 2026-12-05): data-engineering holds Terraform
+  providers and `hashicorp/*` Actions in its `dependabot.yml`, and its draft #474 lifts
+  the hold. Roll holds a PR a repo's `dependabot.yml` pauses or ignores (security
+  updates open past both), reads the bulletin weekly during chores and texts PJ when it
+  changes (`light_labs/agents/roll/watch.py`, docs/roll-chores.md "A repo's pause").
+  The watch ends when #474 merges; its `WATCHES` entry can go then.
 - data-engineering Dependabot backlog is Roll's chores training set: the daily run works
   it down (one merge per directory per run, 10 a day); each run grows the record, `lab roll chores-fixtures`
   turns it into the `dependabot-merge` stage, rebuilt 2026-12-06: 106 fixtures. 9 were
