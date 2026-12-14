@@ -249,6 +249,47 @@ class JobTest(unittest.TestCase):
             self.assertIsNone(heavy.holder(self.lock))
 
 
+class WaitFreeTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.lock = Path(tmp.name) / "heavy.lock"
+
+    def wait(self, timeout=600, **kw):
+        self.naps, self.said = [], []
+        kw.setdefault("read", lambda: COOL)
+        return heavy.wait_free(
+            timeout, lock=self.lock, ps="", sleep=kw.pop("sleep", self.naps.append),
+            out=self.said.append, **kw,
+        )  # fmt: skip
+
+    def test_free_after_two_clear_readings(self):
+        self.assertEqual(self.wait(), "")
+        self.assertEqual((self.naps, self.said), ([heavy.WAIT_EVERY], []))
+
+    def test_waits_out_the_lock_then_a_busy_machine_and_says_each_once(self):
+        heavy.acquire("fight", self.lock)
+        readings = iter([at(pressure="warn"), at(pressure="warn"), COOL, COOL])
+        naps = []
+
+        def nap(seconds):
+            naps.append(seconds)
+            if len(naps) == 2:
+                heavy.release(self.lock)
+
+        self.assertEqual(self.wait(sleep=nap, read=lambda: next(readings)), "")
+        self.assertEqual(len(naps), 5)
+        self.assertEqual(len(self.said), 2)
+        self.assertRegex(self.said[0], r"waiting: fight holds the lock \(pid \d+\)")
+        self.assertEqual(self.said[1], "waiting: memory pressure warn")
+
+    def test_says_what_still_blocks_when_the_wait_runs_out(self):
+        heavy.acquire("fight", self.lock)
+        self.assertRegex(self.wait(timeout=0), "fight holds the lock")
+        self.assertEqual(self.naps, [])
+        self.assertIsNotNone(heavy.holder(self.lock))  # waiting takes and frees nothing
+
+
 @mock.patch.dict(os.environ, {"CI": ""})
 class HistoryTest(unittest.TestCase):
     def setUp(self):

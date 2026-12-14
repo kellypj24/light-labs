@@ -31,7 +31,8 @@ Start with `lab-workflow` before any commit, push or PR.
   kinds only when PJ asks, and say what changes.
 - One heavy job at a time on PJ's laptop. `lab heavy status` before any fight, `lab roll
   keep` or `just check`: it shows the lock holder, heat, load, memory, container VMs and
-  Dagster runs. Those jobs hold `~/.cache/light-labs/heavy.lock` and refuse a busy
+  Dagster runs. To wait for a free machine: `lab heavy wait`, not a sleep loop over
+  `status`. Those jobs hold `~/.cache/light-labs/heavy.lock` and refuse a busy
   machine; `--force <reason>` only when PJ says so. Kill switches pause them while hot and stop them on
   critical heat or memory (`light_labs/core/heavy.py`). Ask before starting a fight; say
   how long it takes. When one has to be stopped by hand, record why (`lab evals cancel
