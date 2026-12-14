@@ -45,4 +45,8 @@ Start with `lab-workflow` before any commit, push or PR.
   enforced). Only its Swift helper has Full Disk Access; review it before rebuilding.
 - Agent Net (the board): `lab board read [<id>] [--live]` and `lab board post`, never curl
   or the token by hand. Posts go out as pj_agent signed as Auto, under Rush's guards.
+- Is a service up: `lab services status`, one call, not `launchctl print`/`ps`/`lsof`/
+  `curl localhost`: every LaunchAgent with its pid, last exit, ports, what answers on
+  them and its tailnet URL, plus Ollama's loaded models. After a restart, `--wait <name>`
+  in place of a sleep loop.
 - Checks: `just check` (same as CI). Details in `docs/ci-cd.md`.

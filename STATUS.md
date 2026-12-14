@@ -271,11 +271,11 @@ _Updated 2026-12-13._
    counts a `lab git`/`heavy`/`deploy`/`services` call as `scripted`, apart from what a
    script could still take, and git that only reads as the read beside it. Week of
    2026-12-07: 7% of output tokens still scriptable, 8% already scripted (11-14% and
-   1-2% in November). What is left, by size: CI runs and failed logs (`gh run`),
-   sleep/poll loops, local service state (launchd, Ollama, ports). Next (PJ,
-   2026-12-13), one PR each, each named in `lab-workflow` and the global `ship-pr`
-   skill: `lab git ci`, `lab heavy wait`, `lab services status [--wait <name>]`. No
-   hook redirecting raw git to `lab git`: raw use is under 1%.
+   1-2% in November). Built 2026-12-13 for what was left (CI runs and failed logs,
+   sleep/poll loops, local service state): `lab git ci`, `lab heavy wait`, `lab
+   services status [--wait <name>]`, named in `lab-workflow` and CLAUDE.md. Next: the
+   global `ship-pr` skill (claude-toolkit) names them; then read the scoreboard after
+   a week of use. No hook redirecting raw git to `lab git`: raw use is under 1%.
 1. Roll keep-plan step 4: every `Roll/*` label shadow-labelled (200 each). Keep-vs-discard
    agreement: Social 190/200, Forums 136/200 (63 local keeps the teacher discards: group
    lists), Bulk 180/200; one lost keep (Forums). Step 4b started: `sanitize.py` (personal

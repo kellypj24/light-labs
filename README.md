@@ -214,6 +214,7 @@ reason, progress) and heat readings every 30 seconds.
 
 ```bash
 just watch                                      # live view; stays open and follows each next fight
+lab services status [--wait <name>]             # every LaunchAgent: running, pid, last exit, ports, tailnet URL
 lab heavy status                                # is the machine fit for a fight?
 lab heavy wait [--minutes 30]                   # hold until the lock is free and the machine fit
 lab heavy watch                                 # live: job progress, machine, Dagster, history
