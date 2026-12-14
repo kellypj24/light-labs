@@ -66,6 +66,11 @@ color = "bfdadc"
 description = "lab git commands"
 paths = ["light_labs/gitops.py"]
 
+[areas.services]
+color = "bfdadc"
+description = "lab services and lab heavy: LaunchAgents, the heavy-job lock"
+paths = ["light_labs/services.py", "light_labs/core/heavy.py", "tests/test_services.py", "tests/test_heavy.py"]
+
 [areas.radar]
 color = "c2e0c6"
 description = "Relationship Radar toolset"
