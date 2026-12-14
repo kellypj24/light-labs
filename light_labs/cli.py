@@ -1293,6 +1293,13 @@ def cmd_git(args):
             gitops.status(repo, pr=args.pr, fetch=not args.no_fetch)
         elif args.cmd == "start":
             gitops.start(repo, args.topic, kind=args.type)
+        elif args.cmd == "ci":
+            ok = gitops.ci(
+                repo, run=args.run, pr=args.pr, branch=args.branch, workflow=args.workflow,
+                wait=args.wait, timeout=args.minutes * 60,
+            )  # fmt: skip
+            if not ok:
+                sys.exit(1)
         elif args.cmd == "ship":
             message = Path(args.file).read_text() if args.file else args.message
             body = Path(args.body_file).read_text() if args.body_file else None
@@ -1650,6 +1657,17 @@ def parser():
     )
     start_p.add_argument("topic", help="names the worktree (<repo>-<topic>) and the branch")
     start_p.add_argument("--type", default="feature", help="branch prefix (default: feature)")
+    ci_p = gcmd.add_parser(
+        "ci",
+        help="each workflow's latest run on main (or --branch, --pr), or one run by id; "
+        "failed jobs with the log lines that say why; --wait until none is running",
+    )
+    ci_p.add_argument("run", nargs="?", type=int, help="one run by id")
+    ci_p.add_argument("--pr", type=int, help="the PR's branch")
+    ci_p.add_argument("--branch", help="branch (default: main)")
+    ci_p.add_argument("--workflow", help="one workflow, by name or file")
+    ci_p.add_argument("--wait", action="store_true", help="wait for queued and running runs")
+    ci_p.add_argument("--minutes", type=int, default=30, help="longest wait (default 30)")
     ship_p = gcmd.add_parser("ship", help="check, commit, push, open or find the PR")
     msg = ship_p.add_mutually_exclusive_group()
     msg.add_argument("-m", "--message", help="commit message")
