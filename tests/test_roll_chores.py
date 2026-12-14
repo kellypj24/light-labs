@@ -1,11 +1,15 @@
+import base64
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 from light_labs.agents.roll import chores
 from light_labs.core.store import Store
+from light_labs.gitops import GitError
 
 GREEN = [{"status": "COMPLETED", "conclusion": "SUCCESS"}]
 RED = [{"status": "COMPLETED", "conclusion": "FAILURE"}]
@@ -35,10 +39,15 @@ class FakeRepo:
         self.prs, self.states, self.calls = prs, states or {}, []
         self.main_files, self.authors = list(main_files), ["dependabot[bot]"]
         self.runs = [{"name": "test", "status": "completed", "conclusion": "success"}]
+        self.dependabot = None  # .github/dependabot.yml on main, as text
 
     def gh_json(self, *args):
         if args[:2] == ("repo", "view"):
             return {"nameWithOwner": "pj/de", "defaultBranchRef": {"name": "main"}}
+        if args[0] == "api" and "/contents/.github/dependabot.yml" in args[1]:
+            if self.dependabot is None:
+                raise GitError("gh: Not Found (HTTP 404)")
+            return {"content": base64.b64encode(self.dependabot.encode()).decode()}
         if args[0] == "api" and "/compare/" in args[1]:
             return {"files": [{"filename": f} for f in self.main_files]}
         if args[:2] == ("pr", "list"):
@@ -85,6 +94,21 @@ class Roll:
         return {"yes": self.p, "no": 1 - self.p}
 
 
+PAUSED = """
+updates:
+  - package-ecosystem: uv
+    directory: /tools
+    ignore:
+      - dependency-name: setuptools
+        versions: [">=90"]
+  - package-ecosystem: terraform
+    directory: /infra
+    open-pull-requests-limit: 0
+  - package-ecosystem: github-actions
+    directory: /
+    ignore:
+      - dependency-name: "hashicorp/*"
+"""
 MERGE = "MERGE\nwhy: patch release, lock file only\nroll: right"
 WHO = f"unrecorded #{chores.ANSWER}"  # the fake Roll names no model
 
@@ -182,6 +206,55 @@ class ChoresTest(unittest.TestCase):
         self.assertEqual(action, "hold")
         self.assertEqual(self.brother.models, [])
         self.assertEqual(self.store.pending()[0]["escalate"], "CI fail")
+
+    def test_a_bump_the_repo_paused_is_held_by_code_without_big_brother(self):
+        # A security update opens past `open-pull-requests-limit: 0` and past `ignore`.
+        provider = pr(7, "Bump snowflakedb/snowflake from 2.25.0 to 2.25.1 in /infra",
+                      files=("infra/.terraform.lock.hcl",))  # fmt: skip
+        provider["headRefName"] = "dependabot/terraform/infra/snowflakedb/snowflake-2.25.1"
+        action = pr(8, "Bump hashicorp/setup-terraform from 4.0.1 to 4.0.2",
+                    files=(".github/workflows/ci.yml",))  # fmt: skip
+        action["headRefName"] = "dependabot/github_actions/hashicorp/setup-terraform-4.0.2"
+        other = pr(9, "Bump actions/checkout from 7.0.0 to 7.0.1",
+                   files=(".github/workflows/ci.yml",))  # fmt: skip
+        other["headRefName"] = "dependabot/github_actions/actions/checkout-7.0.1"
+        repo = FakeRepo([provider, action, other])
+        repo.dependabot = PAUSED
+        rows = {n: (a, note) for n, a, note in self.chores(repo).run()}
+        self.assertEqual(rows[7][0], "hold")
+        self.assertIn("pauses terraform (open-pull-requests-limit: 0)", rows[7][1])
+        self.assertIn("PJ's tap only", rows[7][1])
+        self.assertEqual(rows[8][0], "hold")
+        self.assertIn("ignores hashicorp/setup-terraform (`hashicorp/*`)", rows[8][1])
+        self.assertEqual(rows[9][0], "merged")
+        self.assertEqual([c[2] for c in repo.calls if c[:2] == ("pr", "merge")], ["9"])
+        held = {i["target"]["pr"]: i for i in self.store.pending()}
+        self.assertEqual(sorted(held), [7, 8])
+        self.assertIsNone(held[7]["big_brother"]["model"])  # code's hold: no label
+
+    def test_a_pause_that_is_lifted_is_decided_again_at_the_same_head(self):
+        provider = pr(7, "Bump snowflakedb/snowflake from 2.25.0 to 2.25.1 in /infra",
+                      files=("infra/.terraform.lock.hcl",))  # fmt: skip
+        provider["headRefName"] = "dependabot/terraform/infra/snowflakedb/snowflake-2.25.1"
+        repo = FakeRepo([provider])
+        repo.dependabot = PAUSED
+        self.assertEqual(self.chores(repo).run()[0][1], "hold")
+        self.assertEqual(self.chores(repo).run()[0][1], "pending")
+        repo.dependabot = PAUSED.replace("limit: 0", "limit: 3")
+        self.assertEqual(self.chores(repo).run()[0][1], "merged")
+
+    def test_paused_reads_the_entry_for_the_ecosystem_only(self):
+        config = yaml.safe_load(PAUSED)
+        f = {"branch": "dependabot/uv/orchestration/dagster/dagster-1.14.0", "package": "dagster"}
+        self.assertIsNone(chores.paused(config, f))
+        f = {"branch": "dependabot/uv/tools/setuptools-90", "package": "setuptools"}
+        self.assertIsNone(chores.paused(config, f))  # ignored for some versions only
+        group = {"branch": "dependabot/github_actions/actions-minor-patch-1", "package": None,
+                 "group": [("actions/checkout", "7", "8"), ("hashicorp/setup-terraform", "4", "5")]}  # fmt: skip
+        self.assertIn("hashicorp/setup-terraform", chores.paused(config, group))
+        for unreadable in (None, [], {"updates": None}, {"updates": ["x"]}):
+            self.assertIsNone(chores.paused(unreadable, group))
+        self.assertIsNone(chores.paused(config, {"branch": "fix/by-hand", "package": "x"}))
 
     def test_a_code_hold_that_no_longer_applies_is_decided_again_at_the_same_head(self):
         red = pr(158, "Bump a from 1.0.0 to 1.0.1 in /a", checks=RED)

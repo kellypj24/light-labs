@@ -91,7 +91,14 @@ def chores_all(apply):
     )
     if results is None:
         return "Roll: chores are already running."
-    return chores.summary(results, apply)
+    text = chores.summary(results, apply)
+    if apply:  # a dry run records nothing, so it reads no advisory either
+        from light_labs.agents.roll import watch
+
+        news = watch.check(HOME)
+        if news:
+            text += "\n\nAdvisories:\n" + "\n".join(news)
+    return text
 
 
 def system_prompt(text=""):

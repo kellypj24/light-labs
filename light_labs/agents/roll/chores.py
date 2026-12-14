@@ -17,6 +17,8 @@ training data for a dependabot-merge stage. In a tier she has earned, her yes me
 big brother reviews it afterwards (`Chores.own`, `Chores.audit`).
 """
 
+import base64
+import fnmatch
 import hashlib
 import json
 import math
@@ -377,6 +379,35 @@ def blocked(f):
     return None
 
 
+_ECOSYSTEM = re.compile(r"^dependabot/([a-z_]+)/")
+
+
+def paused(config, f):
+    """Why the repo's own `.github/dependabot.yml` (parsed, `config`) says this bump is not
+    wanted, or None: its ecosystem has an entry with `open-pull-requests-limit: 0`, or one
+    that ignores the package outright. Dependabot opens security updates past both, and a
+    PR can predate the hold; neither merges here. Matched by ecosystem, not directory: an
+    entry on hold holds the ecosystem."""
+    eco = _ECOSYSTEM.match(f.get("branch") or "")
+    if not eco or not isinstance(config, dict):
+        return None
+    eco = eco[1].replace("_", "-")
+    names = {f["package"]} if f.get("package") else {name for name, _, _ in f.get("group") or []}
+    for entry in config.get("updates") or []:
+        if not isinstance(entry, dict) or entry.get("package-ecosystem") != eco:
+            continue
+        if entry.get("open-pull-requests-limit") == 0:
+            return f"dependabot.yml pauses {eco} (open-pull-requests-limit: 0)"
+        for rule in entry.get("ignore") or []:
+            pattern = isinstance(rule, dict) and rule.get("dependency-name")
+            if not pattern or rule.get("versions") or rule.get("update-types"):
+                continue  # an ignore of some versions is Dependabot's to apply
+            hit = sorted(n for n in names if fnmatch.fnmatchcase(n, pattern))
+            if hit:
+                return f"dependabot.yml ignores {hit[0]} (`{pattern}`)"
+    return None
+
+
 def verdict(raw):
     """(MERGE | HOLD | ESCALATE, the question, why, critique of Roll). The question is
     PJ's on a HOLD and the next rung's on an ESCALATE. The verdict is the `verdict:` line
@@ -446,7 +477,7 @@ class Chores:
     def decide(self, f):
         if wait := transient(f):
             return f["number"], "later", wait
-        why = blocked(f) or self.foreign(f) or self.stale(f)
+        why = blocked(f) or self.paused(f) or self.foreign(f) or self.stale(f)
         if why and why.startswith("main changed") and self.apply:
             self.repo.gh("pr", "comment", str(f["number"]), "--body", "@dependabot rebase")
         if not why and self.apply and self.merged_today() >= self.cap:
@@ -526,7 +557,8 @@ class Chores:
 
     def cleared(self, f):
         """True when the hold on this PR at this head was code's (CI red, not mergeable,
-        main moved) and code no longer holds it: CI was re-run, or main stopped moving.
+        main moved, paused in dependabot.yml) and code no longer holds it: CI was re-run,
+        main stopped moving, or the pause was lifted.
         Those holds are resolved and the PR is decided again. A hold big brother made, or
         one with a fix on it, stays PJ's."""
         mine = [
@@ -534,13 +566,33 @@ class Chores:
             if i.get("kind") == KIND and i["target"] == {"repo": self.name, "pr": f["number"],
                                                          "head": f["head"]}
         ]  # fmt: skip
-        if not mine or transient(f) or blocked(f) or self.stale(f):
+        if not mine or transient(f) or blocked(f) or self.paused(f) or self.stale(f):
             return False
         if any((i.get("big_brother") or {}).get("model") or i.get("dialogue") for i in mine):
             return False
         for i in mine:
             self.store.resolve(i["id"], "rejected", reason=TRANSIENT_REASON)
         return True
+
+    def paused(self, f):
+        """Why the repo's dependabot.yml on main holds this PR, or None (`paused`). Read
+        from GitHub once per run, not from the checkout, which may be behind. A repo with
+        no readable file holds nothing."""
+        if not hasattr(self, "_dependabot"):
+            import yaml
+
+            self._dependabot = None
+            try:
+                got = self.repo.gh_json(
+                    "api", f"repos/{self.name}/contents/.github/dependabot.yml?ref={self.main}"
+                )
+                self._dependabot = yaml.safe_load(base64.b64decode(got["content"]))
+            except GitError:
+                pass  # no file: Dependabot runs on security updates alone
+            except (KeyError, TypeError, ValueError, yaml.YAMLError) as e:
+                self.store.journal(f"{self.name}: dependabot.yml not read ({str(e)[:120]})")
+        why = paused(self._dependabot, f)
+        return why and f"{why}; merges on PJ's tap only"
 
     def foreign(self, f):
         """Why a PR someone else pushed to never merges here, or None: with a commit from
