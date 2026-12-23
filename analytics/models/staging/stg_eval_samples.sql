@@ -45,7 +45,7 @@ renamed AS (
         LENGTH(draft) AS draft_chars,
         COALESCE(cost_usd, 0) AS cost_usd,
         NULLIF("filter", '') AS fixture_filter,  -- noqa: RF06
-        NULLIF(error, '') AS error
+        NULLIF(error, '') AS error_message
     FROM source
 
 )
