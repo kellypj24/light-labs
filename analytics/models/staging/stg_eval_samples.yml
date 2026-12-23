@@ -69,7 +69,7 @@ models:
         description: The runner's -filter; NULL for a full-stage run
       - name: checks
         description: Scorer checks as JSON [{name, passed, detail}]
-      - name: error_message
+      - name: error
         description: Runner or model error message
       - name: sampled_at
         description: When the sample started, UTC
