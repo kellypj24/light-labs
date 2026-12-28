@@ -30,7 +30,7 @@ radar = [
     "phonenumbers>=9.0,<10",
     "pytz>=2024.1",  # DuckDB returns TIMESTAMPTZ through it
     "pyyaml>=6.0,<7",
-    "rapidfuzz>=3.10,<4",
+    "rapidfuzz>=3.10,<5",
 ]
 analytics = [
     "dbt-core>=1.10,<2.0",
